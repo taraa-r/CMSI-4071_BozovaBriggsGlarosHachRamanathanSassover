@@ -24,19 +24,34 @@ from transformers import (
     DataCollatorWithPadding,
     Trainer,
     TrainingArguments,
+    set_seed,
 )
 
 ML_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ML_DIR / "data" / "text"
 MODELS_DIR = ML_DIR / "models" / "text"
-LABELS = {0: "human", 1: "ai"}
+HUMAN_LABEL = 0
+AI_LABEL = 1
+LABELS = {HUMAN_LABEL: "human", AI_LABEL: "ai"}
 # Exact base-model versions (Hugging Face commits), so every run starts from the same weights.
 BASE_MODEL_REVISIONS = {
     "distilbert/distilroberta-base": "fb53ab8802853c8e4fbdbcd0529f21fc6f459b2b",  # unchanged since Feb 19, 2024
 }
 
+# Training settings that are not command-line options.
+WEIGHT_DECAY = 0.01
+WARMUP_RATIO = 0.1  # share of training steps spent ramping up the learning rate
+EVAL_BATCH_MULTIPLIER = 2  # evaluation needs no gradients, so it can use bigger batches
+LOGGING_STEPS = 50
+DEFAULT_CUTOFF = 0.5  # validation metrics here use 0.5; calibrate.py chooses the real cutoff
+
 
 def parse_args():
+    """Read the command-line options.
+
+    Returns:
+        The options (see --help).
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--model",
@@ -74,13 +89,21 @@ def parse_args():
 
 
 def compute_metrics(eval_pred):
-    """Validation metrics at the default 0.5 cutoff. The real threshold is chosen in a later step."""
+    """Compute validation metrics at the default 0.5 cutoff. The real cutoff is chosen in a later step.
+
+    Args:
+        eval_pred: (logits, labels) for the validation set, from the Trainer.
+
+    Returns:
+        accuracy, f1, precision, recall and false_positive_rate. A rate whose denominator is
+        zero is reported as 0.0.
+    """
     logits, labels = eval_pred
     preds = logits.argmax(axis=-1)
-    tp = int(((preds == 1) & (labels == 1)).sum())
-    fp = int(((preds == 1) & (labels == 0)).sum())
-    fn = int(((preds == 0) & (labels == 1)).sum())
-    tn = int(((preds == 0) & (labels == 0)).sum())
+    tp = int(((preds == AI_LABEL) & (labels == AI_LABEL)).sum())
+    fp = int(((preds == AI_LABEL) & (labels == HUMAN_LABEL)).sum())
+    fn = int(((preds == HUMAN_LABEL) & (labels == AI_LABEL)).sum())
+    tn = int(((preds == HUMAN_LABEL) & (labels == HUMAN_LABEL)).sum())
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     return {
@@ -92,13 +115,15 @@ def compute_metrics(eval_pred):
     }
 
 
-def main():
-    args = parse_args()
-    run_name = f"{args.model.split('/')[-1]}-{datetime.now():%Y%m%d-%H%M}"
-    if args.limit:
-        run_name += f"-limit{args.limit}"
-    out_dir = MODELS_DIR / run_name
+def load_data(args):
+    """Load train.jsonl and validation.jsonl, cut down to --limit rows each if given.
 
+    Args:
+        args: The command-line options.
+
+    Returns:
+        A DatasetDict with "train" and "validation".
+    """
     data = load_dataset(
         "json",
         data_files={
@@ -106,18 +131,159 @@ def main():
             "validation": str(DATA_DIR / "validation.jsonl"),
         },
     )
+    # Quick test: keep a random --limit rows of each split.
     if args.limit:
+        # Cut each split down the same way.
         for split in data:
             data[split] = (
                 data[split].shuffle(seed=args.seed).select(range(min(args.limit, len(data[split]))))
             )
+    return data
 
+
+def base_model_revision(args):
+    """Choose the base model's Hugging Face commit, warning if it isn't pinned.
+
+    Args:
+        args: The command-line options.
+
+    Returns:
+        --revision if given, else the pinned revision, else None (the latest version).
+    """
     revision = args.revision or BASE_MODEL_REVISIONS.get(args.model)
+    # An unpinned model can change on Hugging Face, so the run couldn't be repeated exactly.
     if revision is None:
         print(
             f"WARNING: no pinned revision for {args.model}; using the latest version. "
             "Add it to BASE_MODEL_REVISIONS or pass --revision so the run can be reproduced."
         )
+    return revision
+
+
+def device_name():
+    """Name the device training will use.
+
+    Returns:
+        "cuda (GPU)", "mps (Apple GPU)" or "cpu".
+    """
+    # Prefer an NVIDIA GPU, then an Apple GPU.
+    if torch.cuda.is_available():
+        return "cuda (GPU)"
+    elif torch.backends.mps.is_available():
+        return "mps (Apple GPU)"
+    return "cpu"
+
+
+def build_trainer(args, model, tokenizer, data, out_dir):
+    """Set up the Hugging Face Trainer.
+
+    Args:
+        args: The command-line options.
+        model: The base model with a new two-label head.
+        tokenizer: Its tokenizer.
+        data: The tokenized train and validation sets.
+        out_dir: The run folder; checkpoints go in out_dir/checkpoints.
+
+    Returns:
+        The Trainer, ready to train.
+    """
+    return Trainer(
+        model=model,
+        args=TrainingArguments(
+            output_dir=str(out_dir / "checkpoints"),
+            num_train_epochs=args.epochs,
+            per_device_train_batch_size=args.batch_size,
+            per_device_eval_batch_size=args.batch_size * EVAL_BATCH_MULTIPLIER,
+            learning_rate=args.learning_rate,
+            weight_decay=WEIGHT_DECAY,
+            warmup_ratio=WARMUP_RATIO,
+            eval_strategy="epoch",
+            save_strategy="epoch",
+            save_total_limit=1,
+            load_best_model_at_end=True,
+            # Keep the epoch whose confidence best matched reality. F1 is already above target;
+            # overconfidence is the problem, and validation loss is what measures it.
+            metric_for_best_model="eval_loss",
+            label_smoothing_factor=args.label_smoothing,
+            fp16=torch.cuda.is_available(),
+            logging_steps=LOGGING_STEPS,
+            report_to="none",
+            seed=args.seed,
+        ),
+        train_dataset=data["train"],
+        eval_dataset=data["validation"],
+        processing_class=tokenizer,
+        data_collator=DataCollatorWithPadding(tokenizer),
+        compute_metrics=compute_metrics,
+    )
+
+
+def dataset_revision():
+    """Read the MAGE revision prepare_data.py recorded.
+
+    Returns:
+        The revision from data/text/manifest.json, or "not recorded".
+    """
+    # Older manifests, or a missing one, have no revision.
+    if (DATA_DIR / "manifest.json").exists():
+        return json.loads((DATA_DIR / "manifest.json").read_text()).get(
+            "dataset_revision", "not recorded"
+        )
+    return "not recorded"
+
+
+def run_record(run_name, args, revision, device, data, metrics, history):
+    """Build the run's metrics.json record (SRS 5.3.4.7, 5.3.4.11).
+
+    Args:
+        run_name: The run folder's name.
+        args: The command-line options.
+        revision: The base model's commit, or None.
+        device: The device name.
+        data: The train and validation sets.
+        metrics: The final validation metrics from trainer.evaluate().
+        history: The Trainer's log after every epoch.
+
+    Returns:
+        The record, ready to save as JSON.
+    """
+    return {
+        "run": run_name,
+        "base_model": args.model,
+        "base_model_revision": revision or "latest (not pinned)",
+        "dataset": "yaful/MAGE (see data/text/manifest.json)",
+        "dataset_revision": dataset_revision(),
+        "trained": datetime.now().isoformat(timespec="seconds"),
+        "device": device,
+        "settings": vars(args),
+        "train_rows": len(data["train"]),
+        "validation_rows": len(data["validation"]),
+        "validation_metrics_at_0.5": {
+            name.removeprefix("eval_"): value for name, value in metrics.items()
+        },
+        # Loss and metrics after every epoch (the checkpoints folder holding this gets deleted).
+        "log_history": history,
+    }
+
+
+def main():
+    """Fine-tune the base model on train, keep the best epoch by validation loss, and save it.
+
+    Side effect: writes the model, tokenizer and metrics.json to models/text/<run name>/.
+    """
+    args = parse_args()
+    # Seed every random generator before the model is built, so its new final layer starts
+    # from the same weights each run and the whole run can be repeated exactly.
+    set_seed(args.seed)
+    run_name = f"{args.model.split('/')[-1]}-{datetime.now():%Y%m%d-%H%M}"
+    # Quick-test runs are named so they are not mistaken for real ones.
+    if args.limit:
+        run_name += f"-limit{args.limit}"
+    out_dir = MODELS_DIR / run_name
+
+    data = load_data(args)
+
+    revision = base_model_revision(args)
     tokenizer = AutoTokenizer.from_pretrained(args.model, revision=revision)
     data = data.map(
         lambda batch: tokenizer(batch["text"], truncation=True, max_length=args.max_length),
@@ -128,79 +294,28 @@ def main():
     model = AutoModelForSequenceClassification.from_pretrained(
         args.model,
         revision=revision,
-        num_labels=2,
+        num_labels=len(LABELS),
         id2label=LABELS,
-        label2id={name: i for i, name in LABELS.items()},
+        label2id={name: label_id for label_id, name in LABELS.items()},
     )
 
-    device = (
-        "cuda (GPU)"
-        if torch.cuda.is_available()
-        else "mps (Apple GPU)"
-        if torch.backends.mps.is_available()
-        else "cpu"
-    )
+    device = device_name()
     print(f"Training {args.model} on {len(data['train']):,} texts using {device}")
 
-    trainer = Trainer(
-        model=model,
-        args=TrainingArguments(
-            output_dir=str(out_dir / "checkpoints"),
-            num_train_epochs=args.epochs,
-            per_device_train_batch_size=args.batch_size,
-            per_device_eval_batch_size=args.batch_size * 2,
-            learning_rate=args.learning_rate,
-            weight_decay=0.01,
-            warmup_ratio=0.1,
-            eval_strategy="epoch",
-            save_strategy="epoch",
-            save_total_limit=1,
-            load_best_model_at_end=True,
-            # Keep the epoch whose confidence best matched reality. F1 is already above target;
-            # overconfidence is the problem, and validation loss is what measures it.
-            metric_for_best_model="eval_loss",
-            label_smoothing_factor=args.label_smoothing,
-            fp16=torch.cuda.is_available(),
-            logging_steps=50,
-            report_to="none",
-            seed=args.seed,
-        ),
-        train_dataset=data["train"],
-        eval_dataset=data["validation"],
-        processing_class=tokenizer,
-        data_collator=DataCollatorWithPadding(tokenizer),
-        compute_metrics=compute_metrics,
-    )
+    trainer = build_trainer(args, model, tokenizer, data, out_dir)
     trainer.train()
     history = list(trainer.state.log_history)  # before evaluate() adds a repeat of the last epoch
 
     metrics = trainer.evaluate()
     trainer.save_model(str(out_dir))  # model + tokenizer, loadable with from_pretrained(out_dir)
-    record = {
-        "run": run_name,
-        "base_model": args.model,
-        "base_model_revision": revision or "latest (not pinned)",
-        "dataset": "yaful/MAGE (see data/text/manifest.json)",
-        "dataset_revision": json.loads((DATA_DIR / "manifest.json").read_text()).get(
-            "dataset_revision", "not recorded"
-        )
-        if (DATA_DIR / "manifest.json").exists()
-        else "not recorded",
-        "trained": datetime.now().isoformat(timespec="seconds"),
-        "device": device,
-        "settings": vars(args),
-        "train_rows": len(data["train"]),
-        "validation_rows": len(data["validation"]),
-        "validation_metrics_at_0.5": {k.removeprefix("eval_"): v for k, v in metrics.items()},
-        # Loss and metrics after every epoch (the checkpoints folder holding this gets deleted).
-        "log_history": history,
-    }
+    record = run_record(run_name, args, revision, device, data, metrics, history)
     (out_dir / "metrics.json").write_text(json.dumps(record, indent=2))
 
-    m = record["validation_metrics_at_0.5"]
+    validation_metrics = record["validation_metrics_at_0.5"]
     print(
-        f"\nValidation (cutoff 0.5): F1 {m['f1']:.3f} | accuracy {m['accuracy']:.3f} | "
-        f"false-positive rate {m['false_positive_rate']:.3f}"
+        f"\nValidation (cutoff {DEFAULT_CUTOFF}): F1 {validation_metrics['f1']:.3f} | "
+        f"accuracy {validation_metrics['accuracy']:.3f} | "
+        f"false-positive rate {validation_metrics['false_positive_rate']:.3f}"
     )
     print(f"Saved to {out_dir}")
 

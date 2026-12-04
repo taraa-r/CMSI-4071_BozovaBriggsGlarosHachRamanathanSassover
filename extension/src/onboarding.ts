@@ -30,16 +30,23 @@ export const TUTORIAL_STEPS = [
   },
 ] as const;
 
+/** @returns True if the tutorial should open (it hasn't been completed or skipped). */
 export function shouldShowTutorial(settings: OnboardingSettings): boolean {
   return !settings.onboardingCompleted;
 }
 
+/** @returns True if the upload notice should be shown before the next scan. */
 export function shouldShowUploadNotice(settings: OnboardingSettings): boolean {
   return !settings.uploadNoticeAcknowledged;
 }
 
-/** Read both settings. Outside Chrome (in tests) both are false. */
+/**
+ * Read both settings from Chrome sync storage.
+ *
+ * @returns The settings. Outside Chrome (in tests) both are false.
+ */
 export async function readOnboardingSettings(): Promise<OnboardingSettings> {
+  // No Chrome storage (e.g. in tests): treat both as not done.
   if (typeof chrome === "undefined" || !chrome.storage?.sync) {
     return { onboardingCompleted: false, uploadNoticeAcknowledged: false };
   }
@@ -50,13 +57,17 @@ export async function readOnboardingSettings(): Promise<OnboardingSettings> {
   };
 }
 
+/** Save that the tutorial was completed or skipped. Does nothing outside Chrome. */
 export async function setTutorialCompleted(): Promise<void> {
+  // Only save when Chrome storage is available.
   if (typeof chrome !== "undefined" && chrome.storage?.sync) {
     await chrome.storage.sync.set({ [ONBOARDING_KEY]: true });
   }
 }
 
+/** Save that the upload notice was accepted. Does nothing outside Chrome. */
 export async function setUploadNoticeAcknowledged(): Promise<void> {
+  // Only save when Chrome storage is available.
   if (typeof chrome !== "undefined" && chrome.storage?.sync) {
     await chrome.storage.sync.set({ [UPLOAD_NOTICE_KEY]: true });
   }

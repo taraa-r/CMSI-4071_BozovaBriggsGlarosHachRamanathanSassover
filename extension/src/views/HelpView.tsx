@@ -9,6 +9,14 @@ interface Props {
   onBack: () => void;
 }
 
+/**
+ * Render the Help view.
+ *
+ * @param props.headingRef Gets the view's title, which Popup focuses.
+ * @param props.onReplayTutorial Called by "Replay Tutorial".
+ * @param props.onBack Called by "Back".
+ * @returns The help card.
+ */
 export default function HelpView({ headingRef, onReplayTutorial, onBack }: Props) {
   return (
     <section className="help-card" aria-labelledby="realeye-help-title">

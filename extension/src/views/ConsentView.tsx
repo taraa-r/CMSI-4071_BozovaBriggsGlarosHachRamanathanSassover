@@ -11,6 +11,15 @@ interface Props {
   onCancel: () => void;
 }
 
+/**
+ * Render the upload notice, worded for the scan mode the user chose.
+ *
+ * @param props.pendingScanMode The mode of the scan waiting to start.
+ * @param props.headingRef Gets the notice's title, which Popup focuses.
+ * @param props.onContinue Called by "Continue with Scan".
+ * @param props.onCancel Called by "Cancel".
+ * @returns The notice dialog.
+ */
 export default function ConsentView({ pendingScanMode, headingRef, onContinue, onCancel }: Props) {
   return (
     <section className="consent-card" role="dialog" aria-modal="true" aria-labelledby="realeye-consent-title">

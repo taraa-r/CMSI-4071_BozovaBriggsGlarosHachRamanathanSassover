@@ -27,7 +27,17 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
-from mage import MAGE_REVISION, MAX_CHARS, MIN_CHARS, clean, domain, load_raw
+from mage import (
+    AI_LABEL,
+    HUMAN_LABEL,
+    LABELS,
+    MAGE_REVISION,
+    MAX_CHARS,
+    MIN_CHARS,
+    clean,
+    domain,
+    load_raw,
+)
 
 SEED = 42
 DEFAULT_TRAIN_PER_CLASS = 40_000
@@ -37,15 +47,33 @@ COLUMNS = ["text", "label", "src"]
 
 
 def shuffle(df: pd.DataFrame) -> pd.DataFrame:
-    """Mix human and AI rows (and writing types) together."""
+    """Mix human and AI rows (and writing types) together, with the fixed seed.
+
+    Args:
+        df: The rows.
+
+    Returns:
+        The same rows in a random order, with a new 0..n-1 index.
+    """
     return df.sample(frac=1, random_state=SEED).reset_index(drop=True)
 
 
 def balanced_sample(df: pd.DataFrame, per_class: int) -> pd.DataFrame:
-    """per_class human + per_class AI texts, ignoring writing type."""
+    """Sample per_class human and per_class AI texts, ignoring writing type.
+
+    Args:
+        df: The rows to sample from.
+        per_class: How many texts of each label.
+
+    Returns:
+        The sample, shuffled.
+
+    Raises:
+        ValueError: if a label has fewer than per_class rows.
+    """
     return shuffle(
         pd.concat(
-            [df[df["label"] == label].sample(n=per_class, random_state=SEED) for label in (0, 1)]
+            [df[df["label"] == label].sample(n=per_class, random_state=SEED) for label in LABELS]
         )
     )
 
@@ -56,28 +84,51 @@ def domain_balanced_sample(df: pd.DataFrame, per_class: int) -> pd.DataFrame:
     Each writing type gets an equal share. A type with fewer human texts than its share
     (e.g. hswag) uses all of them and the same number of AI texts, so totals can come out
     under per_class.
+
+    Side effect: prints how many texts per label each writing type gets.
+
+    Args:
+        df: The rows to sample from.
+        per_class: The most texts of each label in total.
+
+    Returns:
+        The sample, shuffled.
     """
     df = df.assign(domain=df["src"].map(domain))
     domains = sorted(df["domain"].unique())
     share = per_class // len(domains)
     parts = []
     print(f"{'type':<9} {'per class':>9}")
+    # Take the same number of human and AI texts from each writing type.
     for name in domains:
         rows = df[df["domain"] == name]
-        n = min(share, *(int((rows["label"] == label).sum()) for label in (0, 1)))
-        print(f"{name:<9} {n:>9,}")
-        parts += [rows[rows["label"] == label].sample(n=n, random_state=SEED) for label in (0, 1)]
+        count = min(share, *(int((rows["label"] == label).sum()) for label in LABELS))
+        print(f"{name:<9} {count:>9,}")
+        parts += [
+            rows[rows["label"] == label].sample(n=count, random_state=SEED) for label in LABELS
+        ]
     return shuffle(pd.concat(parts))
 
 
 def save(df: pd.DataFrame, name: str) -> dict:
+    """Write one split to OUT_DIR/<name>.jsonl and print its label counts.
+
+    Args:
+        df: The split.
+        name: The file name without .jsonl.
+
+    Returns:
+        The counts for the manifest: rows, human and ai.
+    """
     df[COLUMNS].to_json(OUT_DIR / f"{name}.jsonl", orient="records", lines=True, force_ascii=False)
     counts = df["label"].value_counts()
-    print(f"{name:<11} {len(df):>7,} rows  (human {counts.get(0, 0):,} | AI {counts.get(1, 0):,})")
-    return {"rows": len(df), "human": int(counts.get(0, 0)), "ai": int(counts.get(1, 0))}
+    human, ai = counts.get(HUMAN_LABEL, 0), counts.get(AI_LABEL, 0)
+    print(f"{name:<11} {len(df):>7,} rows  (human {human:,} | AI {ai:,})")
+    return {"rows": len(df), "human": int(human), "ai": int(ai)}
 
 
 def main():
+    """Clean MAGE, remove overlap between splits, sample train and validation, and save all three."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--train-per-class", type=int, default=DEFAULT_TRAIN_PER_CLASS)
     parser.add_argument("--balance", choices=["domain", "label"], default="domain")

@@ -64,26 +64,57 @@ export class ApiError extends Error {
   }
 }
 
-/** Turn an error from analyze() into a short message for the popup. */
+// HTTP status codes the popup has its own message for.
+const HTTP_PAYLOAD_TOO_LARGE = 413;
+const HTTP_UNPROCESSABLE = 422;
+const HTTP_TOO_MANY_REQUESTS = 429;
+const HTTP_FIRST_SERVER_ERROR = 500;
+
+const SERVICE_UNAVAILABLE_MESSAGE = "Service unavailable. Start the RealEye backend and try again.";
+const INVALID_RESPONSE_MESSAGE = "The server returned an invalid response.";
+
+/**
+ * Turn an error from analyze() into a short message for the popup.
+ *
+ * @param error Whatever the scan threw.
+ * @returns A sentence for the user.
+ */
 export function friendlyApiError(error: unknown): string {
+  // A failed request: choose the message by status code, then by error code.
   if (error instanceof ApiError) {
-    if (error.status == null) return "Service unavailable. Start the RealEye backend and try again.";
-    if (error.status === 429) return "Too many requests. Wait a moment and try again.";
-    if (error.status === 413) return "The request was too large to analyze.";
-    if (error.status === 422) return "The server could not accept this analysis request.";
-    if (error.status >= 500) return "The RealEye server encountered an error. Please try again.";
-    if (error.code === "no_items") return "No eligible text was available to analyze.";
-    return "The analysis request failed. Please try again.";
+    switch (error.status) {
+      case null:
+        return SERVICE_UNAVAILABLE_MESSAGE;
+      case HTTP_TOO_MANY_REQUESTS:
+        return "Too many requests. Wait a moment and try again.";
+      case HTTP_PAYLOAD_TOO_LARGE:
+        return "The request was too large to analyze.";
+      case HTTP_UNPROCESSABLE:
+        return "The server could not accept this analysis request.";
+      default:
+        if (error.status >= HTTP_FIRST_SERVER_ERROR)
+          return "The RealEye server encountered an error. Please try again.";
+        if (error.code === "no_items") return "No eligible text was available to analyze.";
+        return "The analysis request failed. Please try again.";
+    }
   }
 
+  // fetch throws a TypeError when the server can't be reached.
   if (error instanceof TypeError) {
-    return "Service unavailable. Start the RealEye backend and try again.";
+    return SERVICE_UNAVAILABLE_MESSAGE;
   }
 
   return "The analysis could not be completed. Please try again.";
 }
 
-/** POST one batch (up to 10 items) to /analyze. Throws ApiError if it fails. */
+/**
+ * POST one batch (up to 10 items) to /analyze.
+ *
+ * @param request The request body.
+ * @returns The server's results.
+ * @throws ApiError when the server can't be reached (status null), answers with an error status,
+ *   or sends a body that isn't a valid response.
+ */
 export async function analyze(request: AnalyzeRequest): Promise<AnalyzeResponse> {
   let response: Response;
   try {
@@ -98,6 +129,7 @@ export async function analyze(request: AnalyzeRequest): Promise<AnalyzeResponse>
 
   const bodyText = await response.text().catch(() => "");
 
+  // An error status: read the contract's error code and message, if the body has them.
   if (!response.ok) {
     let body: unknown = null;
     try {
@@ -121,11 +153,12 @@ export async function analyze(request: AnalyzeRequest): Promise<AnalyzeResponse>
   try {
     body = bodyText ? (JSON.parse(bodyText) as AnalyzeResponse) : (null as unknown as AnalyzeResponse);
   } catch {
-    throw new ApiError(response.status, "invalid_response", "The server returned an invalid response.");
+    throw new ApiError(response.status, "invalid_response", INVALID_RESPONSE_MESSAGE);
   }
 
+  // A 200 response must contain a results list.
   if (!body || !Array.isArray(body.results)) {
-    throw new ApiError(response.status, "invalid_response", "The server returned an invalid response.");
+    throw new ApiError(response.status, "invalid_response", INVALID_RESPONSE_MESSAGE);
   }
 
   return body;

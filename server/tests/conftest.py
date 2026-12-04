@@ -26,6 +26,7 @@ class FakeClassifier:
         self.estimate = estimate
 
     def predict(self, texts):
+        """Return the same estimate for every text, as TextClassifier.predict would."""
         return [
             SimpleNamespace(
                 estimate=self.estimate,
@@ -81,6 +82,7 @@ def image_bytes(fmt="JPEG", size=(64, 64)):
 
 
 def image_item(data, mime_type="image/jpeg"):
+    """An image item for request_body, holding the given image bytes."""
     return {
         "type": "image",
         "image_base64": base64.b64encode(data).decode(),

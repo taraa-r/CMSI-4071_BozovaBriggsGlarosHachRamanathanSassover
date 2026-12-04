@@ -1,44 +1,40 @@
 // The extension popup. It holds the popup's state and the scan logic, and shows one view at a time:
 //   tutorial (first run) -> upload notice (before the first scan) -> help, or
 //   scan mode picker, with the scanning / error / results cards under it.
-// The views themselves are in src/views. The CSS is in popupStyles.ts.
+// The views are in src/views, the scan steps in scan.ts, the effects in popupEffects.ts, and the
+// CSS in popupStyles.ts.
+//
+// Popup is a React component: like a class, it groups state with the handlers that change it,
+// so it is longer than one function. Each handler inside it is short.
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { analyze, friendlyApiError, type ItemResult } from "./api";
+import { useMemo, useRef, useState } from "react";
+import { friendlyApiError } from "./api";
+import { clearRealEyeHighlights } from "./extract";
 import {
-  applyRealEyeHighlights,
-  clearRealEyeHighlights,
-  extractSelectedTextBlocks,
-  extractVisibleTextBlocks,
-  type ExtractedTextBlock,
-} from "./extract";
-import {
-  readOnboardingSettings,
   setTutorialCompleted,
   setUploadNoticeAcknowledged,
   shouldShowTutorial,
   shouldShowUploadNotice,
   type OnboardingSettings,
 } from "./onboarding";
+import { useFocusOnViewChange, useOnboardingSettings, usePageHighlights } from "./popupEffects";
 import { popupStyles } from "./popupStyles";
 import type { ScanMode, Status } from "./popupTypes";
-import {
-  getPageHighlightPayload,
-  isActiveScanToken,
-  paginateRealEyeItems,
-  sortRealEyeItems,
-  type SkippedDisplayItem,
-} from "./resultList";
+import { isActiveScanToken, paginateRealEyeItems, sortRealEyeItems } from "./resultList";
+import { analyzeBlocks, extractBlocks, getActiveTab, noTextMessage, normalizeBlocks } from "./scan";
 import ConsentView from "./views/ConsentView";
 import HelpView from "./views/HelpView";
+import PopupHeader from "./views/PopupHeader";
 import ResultsView from "./views/ResultsView";
 import ScanModePicker from "./views/ScanModePicker";
+import { ErrorCard, ScanningCard } from "./views/ScanStatusCards";
 import TutorialView from "./views/TutorialView";
 
-// The RealEye shield logo, used in the header and the error card.
-const SHIELD_PATH =
-  "M12 2.75C8.98 2.75 6.5 4.71 6.5 7.67V9.9c0 3.62 2.07 6.83 5.2 8.64a1.3 1.3 0 0 0 1.2 0c3.13-1.81 5.2-5.02 5.2-8.64V7.67c0-2.96-2.48-4.92-5.5-4.92Zm-1.1 8.2 1.41 1.41 3.09-3.1 1.1 1.1-4.2 4.2-2.5-2.5 1.1-1.1Z";
-
+/**
+ * The popup's root component.
+ *
+ * @returns The whole popup.
+ */
 export default function Popup() {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [scanMode, setScanMode] = useState<ScanMode>("screen");
@@ -70,64 +66,36 @@ export default function Popup() {
     [orderedResults, resultPage],
   );
 
-  // Move keyboard focus to the new view's heading, so screen readers announce it.
-  useEffect(() => {
-    const frame = window.requestAnimationFrame?.(() => viewHeadingRef.current?.focus()) ?? null;
-    return () => {
-      if (frame != null) window.cancelAnimationFrame?.(frame);
-    };
-  }, [status.kind, helpOpen, tutorialOpen, tutorialStep, consentOpen]);
+  useFocusOnViewChange(viewHeadingRef, [status.kind, helpOpen, tutorialOpen, tutorialStep, consentOpen]);
+  usePageHighlights(status, orderedResults, resultPage);
+  useOnboardingSettings((settings) => {
+    setOnboarding(settings);
+    // First use: open the tutorial.
+    if (shouldShowTutorial(settings)) {
+      setTutorialStep(0);
+      setTutorialOpen(true);
+    }
+  });
 
-  // Outline the warnings on the current results page in the webpage itself.
-  useEffect(() => {
-    if (status.kind !== "done") return;
-
-    const payload = getPageHighlightPayload(orderedResults, status.domMarkers, resultPage);
-
-    void chrome.tabs
-      .query({ active: true, currentWindow: true })
-      .then(([tab]) => {
-        if (!tab?.id) return;
-        return chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: applyRealEyeHighlights,
-          args: [payload],
-        });
-      })
-      .catch(() => {
-        // The page may no longer be available; popup results remain usable.
-      });
-  }, [resultPage, status, orderedResults]);
-
-  // When the popup opens, load the saved settings and show the tutorial on first use.
-  useEffect(() => {
-    let cancelled = false;
-    void readOnboardingSettings().then((settings) => {
-      if (cancelled) return;
-      setOnboarding(settings);
-      if (shouldShowTutorial(settings)) {
-        setTutorialStep(0);
-        setTutorialOpen(true);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+  /** Open Help, remembering what was on screen so closeHelp can bring it back. */
   function openHelp() {
     helpOriginRef.current = status;
     setHelpOpen(true);
   }
 
+  /** Close Help and show what was on screen before it. */
   function closeHelp() {
     setHelpOpen(false);
     setStatus(helpOriginRef.current);
   }
 
+  /**
+   * Remove RealEye's outlines from the active tab.
+   * Errors are ignored: the tab may be closed or not scriptable.
+   */
   async function clearPageHighlights() {
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const tab = await getActiveTab();
       if (!tab?.id) return;
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -138,14 +106,11 @@ export default function Popup() {
     }
   }
 
-  function cancelScan() {
-    activeScanRef.current += 1;
-    setResultPage(0);
-    void clearPageHighlights();
-    setStatus({ kind: "idle" });
-  }
-
-  function closeResults() {
+  /**
+   * Go back to the home view: drop any running scan (its results will be ignored), go back to
+   * the first results page, and clear the page outlines. Used by "Try again" and "Close".
+   */
+  function returnHome() {
     activeScanRef.current += 1;
     setResultPage(0);
     void clearPageHighlights();
@@ -155,105 +120,40 @@ export default function Popup() {
   /**
    * Scan the active tab:
    *   1. Run the extractor for the mode inside the page to collect text blocks.
-   *   2. Keep blocks that are too short or too long out of the request; they are listed as skipped.
-   *   3. Send the rest to the server in batches of 10 (the API's per-request limit).
-   *   4. Show the results.
+   *   2. Send the blocks to the server (scan.ts), leaving out skipped ones.
+   *   3. Show the results, or an error message.
    * If another scan starts or this one is cancelled meanwhile, its results are dropped (scan token).
+   *
+   * @param requestedMode The scan mode; defaults to the selected one.
    */
   async function startScan(requestedMode: ScanMode = scanMode) {
     const scanToken = ++activeScanRef.current;
+    const isCurrentScan = () => isActiveScanToken(activeScanRef.current, scanToken);
     setResultPage(0);
     setStatus({ kind: "scanning" });
     await clearPageHighlights();
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const tab = await getActiveTab();
       if (!tab?.id || !tab.url) throw new Error("No active tab found.");
 
-      const extractionFunction = (
-        requestedMode === "screen" ? extractVisibleTextBlocks : extractSelectedTextBlocks
-      ) as (...args: unknown[]) => unknown;
-      let extractedBlocks: Array<ExtractedTextBlock | string> = [];
-      try {
-        const [injection] = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: extractionFunction,
-        });
-        extractedBlocks = (injection.result ?? []) as Array<ExtractedTextBlock | string>;
-      } catch {
-        throw new Error("Chrome does not allow RealEye to scan this page.");
-      }
+      const extractedBlocks = await extractBlocks(tab.id, requestedMode);
+      if (!isCurrentScan()) return;
 
-      if (!isActiveScanToken(activeScanRef.current, scanToken)) return;
+      const blocks = normalizeBlocks(extractedBlocks);
+      if (blocks.length === 0) throw new Error(noTextMessage(requestedMode));
 
-      const blocks = extractedBlocks.map((block) =>
-        typeof block === "string"
-          ? { id: crypto.randomUUID(), text: block, selector: "" }
-          : {
-              id: block.id ?? crypto.randomUUID(),
-              text: block.text ?? "",
-              selector: block.selector ?? "",
-              skipped: block.skipped === true,
-              skipExplanation: block.skipExplanation,
-            },
-      );
+      const outcome = await analyzeBlocks(blocks, tab.url, isCurrentScan);
+      if (!isCurrentScan()) return;
 
-      if (blocks.length === 0) {
-        const noVisibleTextMessage =
-          requestedMode === "screen"
-            ? "No eligible visible text was found in the current viewport. Scroll to the article content and try again."
-            : "No text was selected on this page. Select webpage text and try again.";
-        throw new Error(noVisibleTextMessage);
-      }
-
-      const scanId = crypto.randomUUID();
-      const textMap = new Map<string, string>();
-      const markerMap = new Map<string, string>();
-      const allResults: ItemResult[] = [];
-      const skipped: SkippedDisplayItem[] = [];
-      const validBlocks = blocks.filter((block) => !block.skipped);
-
-      for (const block of blocks) {
-        if (!block.skipped) continue;
-        const itemId = crypto.randomUUID();
-        textMap.set(itemId, block.text);
-        skipped.push({
-          item_id: itemId,
-          domMarkerId: block.id,
-          text: block.text,
-          explanation: block.skipExplanation ?? "Unable to analyze",
-        });
-      }
-
-      for (let index = 0; index < validBlocks.length; index += 10) {
-        const batch = validBlocks.slice(index, index + 10);
-        const items = batch.map((block) => {
-          const itemId = crypto.randomUUID();
-          textMap.set(itemId, block.text);
-          markerMap.set(itemId, block.id);
-          return { item_id: itemId, type: "text" as const, text: block.text };
-        });
-
-        const response = await analyze({
-          scan_id: scanId,
-          page_url: tab.url,
-          scan_time: new Date().toISOString(),
-          items,
-        });
-
-        allResults.push(...response.results);
-        if (!isActiveScanToken(activeScanRef.current, scanToken)) return;
-      }
-
-      if (!isActiveScanToken(activeScanRef.current, scanToken)) return;
-
-      setStatus({ kind: "done", results: allResults, skipped, texts: textMap, domMarkers: markerMap });
+      setStatus({ kind: "done", ...outcome });
     } catch (err) {
-      if (!isActiveScanToken(activeScanRef.current, scanToken)) return;
-      const message = friendlyApiError(err);
-      setStatus({ kind: "error", message });
+      // Errors from a scan that was cancelled or replaced are not shown.
+      if (!isCurrentScan()) return;
+      setStatus({ kind: "error", message: friendlyApiError(err) });
     }
   }
 
+  /** Finish the tutorial: save that it was completed and close it. */
   async function completeTutorial() {
     await setTutorialCompleted();
     setOnboarding((current) => ({ ...current, onboardingCompleted: true }));
@@ -261,21 +161,25 @@ export default function Popup() {
     setTutorialStep(0);
   }
 
+  /** Skip the tutorial; it counts as completed. */
   function skipTutorial() {
     void completeTutorial();
   }
 
+  /** Close Help and show the tutorial from the first step. */
   function replayTutorial() {
     setHelpOpen(false);
     setTutorialStep(0);
     setTutorialOpen(true);
   }
 
+  /** Close the upload notice without scanning. */
   function cancelUploadConsent() {
     setConsentOpen(false);
     setStatus({ kind: "idle" });
   }
 
+  /** Save that the upload notice was accepted, close it, and start the scan the user asked for. */
   async function continueUploadConsent() {
     await setUploadNoticeAcknowledged();
     setOnboarding((current) => ({ ...current, uploadNoticeAcknowledged: true }));
@@ -284,9 +188,14 @@ export default function Popup() {
     await startScan(mode);
   }
 
-  // Start a scan, or show the upload notice first if the user hasn't seen it yet.
+  /**
+   * Start a scan, or show the upload notice first if the user hasn't accepted it yet.
+   *
+   * @param mode The scan mode.
+   */
   function requestScan(mode: ScanMode) {
     setScanMode(mode);
+    // First scan: ask first and remember the mode for continueUploadConsent.
     if (shouldShowUploadNotice(onboarding)) {
       setPendingScanMode(mode);
       setConsentOpen(true);
@@ -299,24 +208,7 @@ export default function Popup() {
     <>
       <style>{popupStyles}</style>
       <main className="popup-shell">
-        <header className="topbar">
-          <div className="brand">
-            <div className="brand-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d={SHIELD_PATH} fill="white" />
-              </svg>
-            </div>
-            <div className="brand-copy">
-              <span className="eyebrow">AI content scan</span>
-              <h1>RealEye</h1>
-            </div>
-          </div>
-          {!helpOpen && !tutorialOpen && !consentOpen && (
-            <button type="button" className="help-button" onClick={openHelp} aria-label="Open RealEye help">
-              Help
-            </button>
-          )}
-        </header>
+        <PopupHeader showHelpButton={!helpOpen && !tutorialOpen && !consentOpen} onOpenHelp={openHelp} />
 
         {tutorialOpen && (
           <TutorialView
@@ -350,30 +242,9 @@ export default function Popup() {
               headingRef={viewHeadingRef}
             />
 
-            {status.kind === "scanning" && (
-              <div className="scanning-card">
-                <div className="status-row">
-                  <div className="spinner" aria-hidden="true" />
-                  <p className="status-copy">Scanning in progress...</p>
-                </div>
-                <p className="microcopy">This may take a few moments. Please don't close the popup or navigate away.</p>
-              </div>
-            )}
+            {status.kind === "scanning" && <ScanningCard />}
 
-            {status.kind === "error" && (
-              <div className="error-card">
-                <div className="error-title">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d={SHIELD_PATH} fill="currentColor" />
-                  </svg>
-                  <span>Scan error</span>
-                </div>
-                <p className="microcopy">{status.message}</p>
-                <button type="button" className="action-button" onClick={cancelScan}>
-                  Try again
-                </button>
-              </div>
-            )}
+            {status.kind === "error" && <ErrorCard message={status.message} onTryAgain={returnHome} />}
 
             {status.kind === "done" && (
               <ResultsView
@@ -383,7 +254,7 @@ export default function Popup() {
                 resultPage={resultPage}
                 setResultPage={setResultPage}
                 headingRef={viewHeadingRef}
-                onClose={closeResults}
+                onClose={returnHome}
               />
             )}
           </>

@@ -36,8 +36,17 @@ class LanguageChecker:
         self.detector = LanguageDetectorBuilder.from_languages(*LANGUAGES).build()
 
     def is_english(self, text: str) -> bool:
-        """True when English is the most likely language, with enough confidence."""
+        """Decide whether a text is English.
+
+        Args:
+            text: The normalized text.
+
+        Returns:
+            True when English is the most likely language, with at least
+            ENGLISH_MIN_CONFIDENCE confidence.
+        """
         confidences = self.detector.compute_language_confidence_values(text)
+        # No language could be detected at all (e.g. only digits or symbols).
         if not confidences:
             return False
         top = confidences[0]

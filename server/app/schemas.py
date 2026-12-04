@@ -24,17 +24,26 @@ class AnalyzeItem(BaseModel):
 
     @model_validator(mode="after")
     def validate_item_content(self):
-        """Require text on text items, and image_base64 and mime_type on image items."""
-        if self.type == "text":
-            if self.text is None or not self.text.strip():
-                raise ValueError("Text items must include non-empty text.")
+        """Require text on text items, and image_base64 and mime_type on image items.
 
-        elif self.type == "image":
-            if not self.image_base64 or not self.image_base64.strip():
-                raise ValueError("Image items must include image_base64.")
+        Returns:
+            The item, unchanged.
 
-            if self.mime_type is None:
-                raise ValueError("Image items must include mime_type.")
+        Raises:
+            ValueError: if a required field is missing or empty. FastAPI turns this into a 422.
+        """
+        # Each item type has its own required fields.
+        match self.type:
+            case "text":
+                if self.text is None or not self.text.strip():
+                    raise ValueError("Text items must include non-empty text.")
+
+            case "image":
+                if not self.image_base64 or not self.image_base64.strip():
+                    raise ValueError("Image items must include image_base64.")
+
+                if self.mime_type is None:
+                    raise ValueError("Image items must include mime_type.")
 
         return self
 

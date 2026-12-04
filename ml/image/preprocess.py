@@ -28,12 +28,25 @@ SETTINGS = {
 
 
 def normalize_image(data: bytes, rng: random.Random | None = None) -> bytes:
-    """Return the image as a square RGB JPEG with no metadata."""
+    """Return the image as a square RGB JPEG with no metadata.
+
+    Args:
+        data: The original image file's bytes (any format Pillow reads).
+        rng: For training, a seeded random generator that picks the crop, size and quality
+            from SETTINGS. None (validation, test, server) uses SETTINGS["fixed"].
+
+    Returns:
+        The prepared JPEG's bytes.
+
+    Raises:
+        PIL.UnidentifiedImageError: If data is not an image Pillow can read.
+    """
     with Image.open(io.BytesIO(data)) as source:
         image = ImageOps.exif_transpose(source).convert("RGB")  # applies rotation, drops alpha
 
     width, height = image.size
     short = min(width, height)
+    # No rng: the fixed, centered settings. Otherwise random ones from the ranges.
     if rng is None:
         fixed = SETTINGS["fixed"]
         side = round(short * fixed["crop_fraction"])

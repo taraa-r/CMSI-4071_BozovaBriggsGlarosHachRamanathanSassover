@@ -32,11 +32,22 @@ from openfake import LABELS, describe_image, read_labels, split_files
 from PIL import Image
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "data" / "image"
+REAL_LABEL, AI_LABEL = 0, 1
+BYTES_PER_KB = 1024
+MB_PER_CHUNK = 90  # rough download size of one row group
+LABEL_READ_WORKERS = 8
+IMAGE_READ_WORKERS = 4
+TOP_GENERATORS = 25
 
 Image.MAX_IMAGE_PIXELS = None  # we measure oversized images instead of refusing them
 
 
 def parse_args():
+    """Read the command-line options.
+
+    Returns:
+        argparse.Namespace with split, label_files, image_files, chunks_per_file and seed.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", default="validation", choices=["train", "validation", "test"])
     parser.add_argument("--label-files", type=int, default=None)
@@ -47,11 +58,25 @@ def parse_args():
 
 
 def sample_images(fs: HfFileSystem, path: str, chunks: int, rng: random.Random) -> list[dict]:
+    """Download a few random row groups of one file and describe every image in them.
+
+    Args:
+        fs: A Hugging Face file system.
+        path: The parquet file.
+        chunks: How many row groups to read (fewer if the file has fewer).
+        rng: A seeded random generator that picks the groups.
+
+    Returns:
+        One dict per image: label, model, type and describe_image()'s fields.
+    """
     rows = []
-    with fs.open(path) as f:
-        parquet = pq.ParquetFile(f)
-        for group in rng.sample(range(parquet.num_row_groups), min(chunks, parquet.num_row_groups)):
+    with fs.open(path) as file:
+        parquet = pq.ParquetFile(file)
+        group_count = parquet.num_row_groups
+        # Read each chosen row group.
+        for group in rng.sample(range(group_count), min(chunks, group_count)):
             table = parquet.read_row_group(group, columns=["image", "label", "model", "type"])
+            # Describe each image in the group.
             for record in table.to_pylist():
                 rows.append(
                     {
@@ -65,10 +90,147 @@ def sample_images(fs: HfFileSystem, path: str, chunks: int, rng: random.Random) 
 
 
 def pct(series: pd.Series) -> str:
+    """Format the share of True values as a whole percentage.
+
+    Args:
+        series: Booleans.
+
+    Returns:
+        For example "42%".
+    """
     return f"{series.mean():.0%}"
 
 
+def report_labels(fs: HfFileSystem, files: list[str], args, rng: random.Random) -> None:
+    """Section 1: read the label columns and print counts by label, source and generator.
+
+    Args:
+        fs: A Hugging Face file system.
+        files: The split's parquet files.
+        args: The command-line options (label_files).
+        rng: The run's random generator (used only when --label-files samples files).
+
+    Side effect: reads OpenFake over the network and prints to stdout.
+    """
+    label_files = (
+        files if args.label_files is None else rng.sample(files, min(args.label_files, len(files)))
+    )
+    print(f"\nReading labels from {len(label_files)} file(s)...")
+    with ThreadPoolExecutor(max_workers=LABEL_READ_WORKERS) as pool:
+        meta = pd.concat(
+            pool.map(lambda path: read_labels(fs, path), label_files), ignore_index=True
+        )
+    meta["label"] = meta["label"].map(LABELS)
+
+    print(f"\n=== 1. Labels ({'all' if args.label_files is None else 'sampled'} files) ===")
+    print(f"Images:            {len(meta):>9,}")
+    real_rows, ai_rows = meta.label == REAL_LABEL, meta.label == AI_LABEL
+    print(f"  real (0):        {real_rows.sum():>9,}  ({real_rows.mean():.0%})")
+    print(f"  AI (1):          {ai_rows.sum():>9,}  ({ai_rows.mean():.0%})")
+    print(f"Duplicate images (same SHA-256): {meta['image_sha256'].duplicated().sum():,}")
+    print("\nReal images by source:")
+    print(meta[real_rows]["model"].value_counts().to_string())
+    fake = meta[ai_rows]
+    print(f"\nAI images: {fake['model'].nunique()} generators. By type:")
+    print(fake["type"].value_counts().to_string())
+    print("\nMost common generators:")
+    print(fake["model"].value_counts().head(TOP_GENERATORS).to_string())
+
+
+def download_sample(fs: HfFileSystem, files: list[str], args, rng: random.Random) -> pd.DataFrame:
+    """Section 2, part 1: download a sample of images from random files and describe them.
+
+    Args:
+        fs: A Hugging Face file system.
+        files: The split's parquet files.
+        args: The command-line options (image_files, chunks_per_file, seed).
+        rng: The run's random generator, which picks the files.
+
+    Returns:
+        One row per sampled image (see sample_images()).
+
+    Side effect: reads OpenFake over the network and prints the download size.
+    """
+    image_files = rng.sample(files, min(args.image_files, len(files)))
+    print(
+        f"\nDownloading {args.chunks_per_file} chunk(s) of images from each of {len(image_files)} file(s) "
+        f"(~{MB_PER_CHUNK * args.chunks_per_file * len(image_files)} MB)..."
+    )
+    with ThreadPoolExecutor(max_workers=IMAGE_READ_WORKERS) as pool:
+        sampled = pool.map(
+            lambda path: sample_images(
+                fs, path, args.chunks_per_file, random.Random(f"{args.seed}{path}")
+            ),
+            image_files,
+        )
+        images = pd.DataFrame([row for rows in sampled for row in rows])
+    # Unreadable images have no value here; count them as False.
+    for column in ("has_exif", "within_srs_limits"):
+        images[column] = images[column].fillna(False).astype(bool)
+    return images
+
+
+def report_shortcuts(images: pd.DataFrame) -> None:
+    """Section 2, part 2: print how real and AI images differ in file properties.
+
+    Args:
+        images: The sampled images (from download_sample()).
+
+    Side effect: prints to stdout.
+    """
+    real, ai = images[images.label == REAL_LABEL], images[images.label == AI_LABEL]
+    print(
+        f"\n=== 2. Shortcut check: {len(images):,} sampled images "
+        f"(real {len(real):,} | AI {len(ai):,}) ==="
+    )
+    print("\nFile format (share within each group):")
+    formats = pd.crosstab(
+        images["format"],
+        images["label"].map({REAL_LABEL: "real", AI_LABEL: "AI"}),
+        normalize="columns",
+    )
+    print((formats * 100).round(0).astype(int).astype(str).add("%").to_string())
+
+    print(f"\n{'':<28}{'real':>12}{'AI':>12}")
+    # One row per size property: the median of each group.
+    for name, column in [
+        ("Median width (px)", "width"),
+        ("Median height (px)", "height"),
+        ("Median megapixels", "megapixels"),
+        ("Median file size (KB)", "bytes"),
+    ]:
+        real_median, ai_median = real[column].median(), ai[column].median()
+        # File size is shown in KB.
+        if column == "bytes":
+            real_median, ai_median = real_median / BYTES_PER_KB, ai_median / BYTES_PER_KB
+        print(f"{name:<28}{real_median:>12,.1f}{ai_median:>12,.1f}")
+    jpeg = images[images["format"] == "JPEG"]
+    # JPEG quality, for the JPEGs of each group.
+    for label, word in [(REAL_LABEL, "real"), (AI_LABEL, "AI")]:
+        quality = jpeg[jpeg.label == label]["jpeg_quality"]
+        print(
+            f"JPEG quality, {word:<5} (n={len(quality):>4}): "
+            + (
+                f"median {quality.median():.0f}, "
+                f"middle half {quality.quantile(0.25):.0f}-{quality.quantile(0.75):.0f}"
+                if len(quality)
+                else "-"
+            )
+        )
+    print(f"{'Has camera data (EXIF)':<28}{pct(real['has_exif']):>12}{pct(ai['has_exif']):>12}")
+    print(
+        f"{'Within SRS image limits':<28}{pct(real['within_srs_limits']):>12}"
+        f"{pct(ai['within_srs_limits']):>12}"
+    )
+    print("\nAny big real-vs-AI gap above is a shortcut to remove in data prep.")
+
+
 def main():
+    """Report OpenFake's labels and a sampled shortcut check, and save the sample.
+
+    Side effect: reads OpenFake over the network, prints a report and writes
+    explore_<split>.csv to the data folder.
+    """
     args = parse_args()
     rng = random.Random(args.seed)
     fs = HfFileSystem()
@@ -76,83 +238,11 @@ def main():
     print(f"OpenFake core/{args.split}: {len(files)} files")
 
     # 1. Labels and generators
-    label_files = (
-        files if args.label_files is None else rng.sample(files, min(args.label_files, len(files)))
-    )
-    print(f"\nReading labels from {len(label_files)} file(s)...")
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        meta = pd.concat(pool.map(lambda p: read_labels(fs, p), label_files), ignore_index=True)
-    meta["label"] = meta["label"].map(LABELS)
-
-    print(f"\n=== 1. Labels ({'all' if args.label_files is None else 'sampled'} files) ===")
-    print(f"Images:            {len(meta):>9,}")
-    print(f"  real (0):        {(meta.label == 0).sum():>9,}  ({(meta.label == 0).mean():.0%})")
-    print(f"  AI (1):          {(meta.label == 1).sum():>9,}  ({(meta.label == 1).mean():.0%})")
-    print(f"Duplicate images (same SHA-256): {meta['image_sha256'].duplicated().sum():,}")
-    print("\nReal images by source:")
-    print(meta[meta.label == 0]["model"].value_counts().to_string())
-    fake = meta[meta.label == 1]
-    print(f"\nAI images: {fake['model'].nunique()} generators. By type:")
-    print(fake["type"].value_counts().to_string())
-    print("\nMost common generators:")
-    print(fake["model"].value_counts().head(25).to_string())
+    report_labels(fs, files, args, rng)
 
     # 2. Shortcut check on a sample of images
-    image_files = rng.sample(files, min(args.image_files, len(files)))
-    print(
-        f"\nDownloading {args.chunks_per_file} chunk(s) of images from each of {len(image_files)} file(s) "
-        f"(~{90 * args.chunks_per_file * len(image_files)} MB)..."
-    )
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        sampled = pool.map(
-            lambda p: sample_images(fs, p, args.chunks_per_file, random.Random(f"{args.seed}{p}")),
-            image_files,
-        )
-        images = pd.DataFrame([row for rows in sampled for row in rows])
-    for col in ("has_exif", "within_srs_limits"):  # unreadable images count as False
-        images[col] = images[col].fillna(False).astype(bool)
-
-    print(
-        f"\n=== 2. Shortcut check: {len(images):,} sampled images "
-        f"(real {(images.label == 0).sum():,} | AI {(images.label == 1).sum():,}) ==="
-    )
-    print("\nFile format (share within each group):")
-    formats = pd.crosstab(
-        images["format"], images["label"].map({0: "real", 1: "AI"}), normalize="columns"
-    )
-    print((formats * 100).round(0).astype(int).astype(str).add("%").to_string())
-
-    print(f"\n{'':<28}{'real':>12}{'AI':>12}")
-    for name, col in [
-        ("Median width (px)", "width"),
-        ("Median height (px)", "height"),
-        ("Median megapixels", "megapixels"),
-        ("Median file size (KB)", "bytes"),
-    ]:
-        r, a = images[images.label == 0][col].median(), images[images.label == 1][col].median()
-        if col == "bytes":
-            r, a = r / 1024, a / 1024
-        print(f"{name:<28}{r:>12,.1f}{a:>12,.1f}")
-    jpeg = images[images["format"] == "JPEG"]
-    for label, word in [(0, "real"), (1, "AI")]:
-        q = jpeg[jpeg.label == label]["jpeg_quality"]
-        print(
-            f"JPEG quality, {word:<5} (n={len(q):>4}): "
-            + (
-                f"median {q.median():.0f}, middle half {q.quantile(0.25):.0f}-{q.quantile(0.75):.0f}"
-                if len(q)
-                else "-"
-            )
-        )
-    print(
-        f"{'Has camera data (EXIF)':<28}{pct(images[images.label == 0]['has_exif']):>12}"
-        f"{pct(images[images.label == 1]['has_exif']):>12}"
-    )
-    print(
-        f"{'Within SRS image limits':<28}{pct(images[images.label == 0]['within_srs_limits']):>12}"
-        f"{pct(images[images.label == 1]['within_srs_limits']):>12}"
-    )
-    print("\nAny big real-vs-AI gap above is a shortcut to remove in data prep.")
+    images = download_sample(fs, files, args, rng)
+    report_shortcuts(images)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUT_DIR / f"explore_{args.split}.csv"

@@ -18,85 +18,54 @@ LABELS = {"real": 0, "fake": 1}
 FORMATS = {"JPEG", "PNG", "WEBP"}
 MIN_SIDE, MAX_SIDE = 32, 4096
 MAX_PIXELS = 16_000_000
-MAX_BYTES = 10 * 1024 * 1024
+BYTES_PER_MIB = 1024 * 1024
+MAX_BYTES = 10 * BYTES_PER_MIB
+PIXELS_PER_MEGAPIXEL = 1e6
+RETRY_WAIT_SECONDS = 30
 
 # Standard JPEG luminance table at quality 50, used to estimate an image's JPEG quality.
+# fmt: off
 STANDARD_LUMA = [
-    16,
-    11,
-    10,
-    16,
-    24,
-    40,
-    51,
-    61,
-    12,
-    12,
-    14,
-    19,
-    26,
-    58,
-    60,
-    55,
-    14,
-    13,
-    16,
-    24,
-    40,
-    57,
-    69,
-    56,
-    14,
-    17,
-    22,
-    29,
-    51,
-    87,
-    80,
-    62,
-    18,
-    22,
-    37,
-    56,
-    68,
-    109,
-    103,
-    77,
-    24,
-    35,
-    55,
-    64,
-    81,
-    104,
-    113,
-    92,
-    49,
-    64,
-    78,
-    87,
-    103,
-    121,
-    120,
-    101,
-    72,
-    92,
-    95,
-    98,
-    112,
-    100,
-    103,
-    99,
+    16, 11, 10, 16, 24, 40, 51, 61,
+    12, 12, 14, 19, 26, 58, 60, 55,
+    14, 13, 16, 24, 40, 57, 69, 56,
+    14, 17, 22, 29, 51, 87, 80, 62,
+    18, 22, 37, 56, 68, 109, 103, 77,
+    24, 35, 55, 64, 81, 104, 113, 92,
+    49, 64, 78, 87, 103, 121, 120, 101,
+    72, 92, 95, 98, 112, 100, 103, 99,
 ]
+# fmt: on
 
 
 def split_files(fs: HfFileSystem, split: str) -> list[str]:
+    """List one OpenFake split's parquet files at the pinned revision.
+
+    Args:
+        fs: A Hugging Face file system.
+        split: The split's file prefix, e.g. "train" or "validation".
+
+    Returns:
+        The file paths, sorted.
+    """
     return sorted(fs.glob(f"{REPO}@{REVISION}/core/{split}-*.parquet"))
 
 
 def read_labels(fs: HfFileSystem, path: str):
-    with fs.open(path) as f:
+    """Read one file's label columns (no images).
+
+    Args:
+        fs: A Hugging Face file system.
+        path: The parquet file.
+
+    Returns:
+        A DataFrame with label, model, type and image_sha256.
+    """
+    with fs.open(path) as file:
         return (
-            pq.ParquetFile(f).read(columns=["label", "model", "type", "image_sha256"]).to_pandas()
+            pq.ParquetFile(file)
+            .read(columns=["label", "model", "type", "image_sha256"])
+            .to_pandas()
         )
 
 
@@ -105,15 +74,27 @@ def row_groups(fs: HfFileSystem, files: list[str], rng: random.Random):
 
     A row group is a chunk of about 70 images, mixed real and AI. Spreading picks across files
     keeps the sample varied. A file's footer is only opened when it is first needed.
+
+    Args:
+        fs: A Hugging Face file system.
+        files: The parquet files to draw from.
+        rng: A seeded random generator, so the order is the same every run.
+
+    Yields:
+        (path, row group index) pairs, until every group of every file has been given.
     """
     order = list(files)
     rng.shuffle(order)
     remaining = {}
+    # Keep passing over the files until every one runs out of groups.
     while order:
+        # One group from each file still in the running.
         for path in list(order):
+            # First visit: open the footer and shuffle the file's group numbers.
             if path not in remaining:
-                n = num_row_groups(fs, path)
-                remaining[path] = rng.sample(range(n), n)
+                group_count = num_row_groups(fs, path)
+                remaining[path] = rng.sample(range(group_count), group_count)
+            # Give the next group, or drop the file once it has none left.
             if remaining[path]:
                 yield path, remaining[path].pop()
             else:
@@ -121,36 +102,79 @@ def row_groups(fs: HfFileSystem, files: list[str], rng: random.Random):
 
 
 def num_row_groups(fs: HfFileSystem, path: str, attempts: int = 3) -> int:
-    """Row groups in a file; 0 (skip the file) if it still can't be opened after a few tries."""
-    for attempt in range(attempts):
+    """Count the row groups in a file, retrying if it can't be opened.
+
+    Args:
+        fs: A Hugging Face file system.
+        path: The parquet file.
+        attempts: How many times to try before giving up.
+
+    Returns:
+        The number of row groups, or 0 (skip the file) if every attempt failed.
+
+    Side effect: prints a message and waits 30 s after each failed attempt but the last.
+    """
+    group_count = None
+    attempt = 0
+    # Try until the file opens or the attempts run out.
+    while group_count is None and attempt < attempts:
         try:
-            with fs.open(path) as f:
-                return pq.ParquetFile(f).num_row_groups
+            with fs.open(path) as file:
+                group_count = pq.ParquetFile(file).num_row_groups
         except Exception as error:  # e.g. the wifi dropped
             print(
                 f"  Couldn't open {path.rsplit('/', 1)[-1]} ({type(error).__name__}), "
                 + ("retrying in 30 s" if attempt + 1 < attempts else "skipping it")
             )
+            # Wait before trying again, unless this was the last try.
             if attempt + 1 < attempts:
-                time.sleep(30)
-    return 0
+                time.sleep(RETRY_WAIT_SECONDS)
+        attempt += 1
+    return group_count if group_count is not None else 0
 
 
 def read_group(fs: HfFileSystem, path: str, group: int, columns: list[str]) -> list[dict]:
-    with fs.open(path) as f:
-        return pq.ParquetFile(f).read_row_group(group, columns=columns).to_pylist()
+    """Read some columns of one row group.
+
+    Args:
+        fs: A Hugging Face file system.
+        path: The parquet file.
+        group: The row group's index.
+        columns: The columns to read.
+
+    Returns:
+        One dict per row.
+    """
+    with fs.open(path) as file:
+        return pq.ParquetFile(file).read_row_group(group, columns=columns).to_pylist()
 
 
 def normalize_type(value):
-    """One spelling per generator type: Base -> base, Fine-tune -> finetune, LoRA -> lora."""
+    """Give each generator type one spelling: Base -> base, Fine-tune -> finetune, LoRA -> lora.
+
+    Args:
+        value: The type as written in OpenFake (or a missing value).
+
+    Returns:
+        The lowercase spelling without "-" or spaces; non-strings are returned unchanged.
+    """
+    # Missing values (None, NaN) are left alone.
     if not isinstance(value, str):
         return value
     return value.lower().replace("-", "").replace(" ", "")
 
 
 def jpeg_quality(image: Image.Image) -> float | None:
-    """Rough JPEG quality (1-100) from the image's luminance quantization table."""
+    """Estimate JPEG quality (1-100) from the image's luminance quantization table.
+
+    Args:
+        image: An open Pillow image.
+
+    Returns:
+        The rough quality, or None if the image has no luminance table.
+    """
     tables = getattr(image, "quantization", None)
+    # Not a JPEG, or no luminance table to compare.
     if not tables or 0 not in tables:
         return None
     scale = sum(tables[0]) * 100 / sum(STANDARD_LUMA)  # order-independent
@@ -159,6 +183,15 @@ def jpeg_quality(image: Image.Image) -> float | None:
 
 
 def describe_image(data: bytes) -> dict:
+    """Describe an image file: format, size, JPEG quality, EXIF, and whether SRS 5.5.3 allows it.
+
+    Args:
+        data: The image file's bytes.
+
+    Returns:
+        Dict with format, mode, width, height, jpeg_quality, has_exif, animated, bytes,
+        megapixels and within_srs_limits; or only {"format": "unreadable: <error>"}.
+    """
     try:
         with Image.open(io.BytesIO(data)) as image:
             width, height = image.size
@@ -174,7 +207,7 @@ def describe_image(data: bytes) -> dict:
     except Exception as error:
         return {"format": f"unreadable: {type(error).__name__}"}
     info["bytes"] = len(data)
-    info["megapixels"] = width * height / 1e6
+    info["megapixels"] = width * height / PIXELS_PER_MEGAPIXEL
     info["within_srs_limits"] = (
         info["format"] in FORMATS
         and not info["animated"]

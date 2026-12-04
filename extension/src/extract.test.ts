@@ -43,6 +43,7 @@ class FakeElement {
     this._textContent = value;
   }
 
+  /** Add a child at the end, like Node.appendChild. */
   appendChild(child: FakeElement): FakeElement {
     child.parent = this;
     this.children.push(child);
@@ -61,23 +62,33 @@ class FakeElement {
     return this.attributes.get(name) ?? null;
   }
 
+  /** Remember a listener so click() can call it. */
   addEventListener(eventName: string, callback: EventListener): void {
     const callbacks = this.listeners.get(eventName) ?? [];
     callbacks.push(callback as unknown as (event: unknown) => void);
     this.listeners.set(eventName, callbacks);
   }
 
+  /** Call every click listener. */
   click(): void {
+    // Run the listeners in the order they were added.
     for (const callback of this.listeners.get("click") ?? []) callback({});
   }
 
+  /** Detach from the parent, like Element.remove. */
   remove(): void {
+    // A detached element has nothing to leave.
     if (this.parent) {
       this.parent.children = this.parent.children.filter((child) => child !== this);
       this.parent = null;
     }
   }
 
+  /**
+   * A small version of Element.matches: supports comma lists of tags, .classes and [attr] / [attr=value].
+   * @param selector The selector.
+   * @returns True if this element matches one of the parts.
+   */
   matches(selector: string): boolean {
     const selectors = selector
       .split(",")
@@ -87,10 +98,12 @@ class FakeElement {
     return selectors.some((part) => {
       if (part === "") return false;
 
+      // A class selector, an attribute selector, or a tag name.
       if (part.startsWith(".")) {
         return this.classList.includes(part.slice(1));
       }
 
+      // [name] or [name=value]: compare the attribute.
       if (part.startsWith("[")) {
         const attrText = part.slice(1, -1);
         const [name, rawValue] = attrText.split("=");
@@ -104,8 +117,10 @@ class FakeElement {
     });
   }
 
+  /** Like Element.closest: this element or the nearest ancestor that matches. */
   closest(selector: string): FakeElement | null {
     let current: FakeElement | null = this;
+    // Walk up until a match or the root.
     while (current) {
       if (current.matches(selector)) return current;
       current = current.parent;
@@ -113,11 +128,13 @@ class FakeElement {
     return null;
   }
 
+  /** Like Node.contains: true for this element and any descendant. */
   contains(node: FakeElement | null): boolean {
     if (!node) return false;
     if (node === this) return true;
 
     const queue: FakeElement[] = [...this.children];
+    // Breadth-first search through the descendants.
     while (queue.length > 0) {
       const current = queue.shift()!;
       if (current === node) return true;
@@ -127,13 +144,17 @@ class FakeElement {
     return false;
   }
 
+  /** Like querySelectorAll: every matching element in this subtree, in document order. */
   querySelectorAll(selector: string): FakeElement[] {
     const results: FakeElement[] = [];
 
+    /** Add the element if it matches, then visit its children. */
     const walk = (element: FakeElement): void => {
+      // Keep matches in document order.
       if (element.matches(selector)) {
         results.push(element);
       }
+      // Visit each child's subtree.
       for (const child of element.children) {
         walk(child);
       }
@@ -185,6 +206,10 @@ class FakeDocument {
   }
 }
 
+/**
+ * Install the fake DOM as the global document and window, with an 800x600 viewport.
+ * @param root The fake <body>.
+ */
 function setGlobalDom(root: FakeElement) {
   const document = new FakeDocument(root);
   const HTMLElement = FakeElement;

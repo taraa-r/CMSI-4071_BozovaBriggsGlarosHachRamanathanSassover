@@ -12,6 +12,7 @@ Then warning_rule.py combines each item's findings into one overall result.
 import logging
 import re
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,6 +44,11 @@ async def lifespan(app: FastAPI):
 
     If the model folder is missing the server still starts: /health reports
     model_loaded: false, and text items cannot be analyzed.
+
+    Side effect: stores the classifier and language checker on app.state.
+
+    Args:
+        app: The FastAPI app.
     """
     app.state.text_classifier = TextClassifier.try_load(config.TEXT_MODEL_DIR)
     app.state.language = LanguageChecker()
@@ -67,7 +73,11 @@ register_error_handling(app)
 
 @app.get("/health")
 def health():
-    """Report whether the server is up and which text model and warning rule it uses."""
+    """Report whether the server is up and which text model and warning rule it uses.
+
+    Returns:
+        status, model_loaded, model_version (None without a model) and rule_version.
+    """
     classifier = app.state.text_classifier
     return {
         "status": "ok",
@@ -78,7 +88,14 @@ def health():
 
 
 def normalize(text: str) -> str:
-    """Collapse whitespace the same way the training data was cleaned (ml/text/mage.py)."""
+    """Collapse whitespace the same way the training data was cleaned (ml/text/mage.py).
+
+    Args:
+        text: The text as sent by the extension.
+
+    Returns:
+        The text with each run of whitespace replaced by one space, and trimmed.
+    """
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -88,13 +105,22 @@ def classify_texts(items: list[AnalyzeItem]) -> dict:
     A text is scored only if it is 200-5,000 characters after normalizing (SRS 5.5.3) and
     English (SRS 5.3.3.71); otherwise it is "unsupported" with the reason. All scorable texts go
     to the model in one batch.
+
+    Args:
+        items: The text items of one request.
+
+    Returns:
+        A dict from item_id to ClassifierFinding. Model failures are logged and give "error"
+        findings; nothing is raised.
     """
     classifier = app.state.text_classifier
     findings, to_score = {}, []
 
+    # Check each text's length and language; keep the ones the model can score.
     for item in items:
         text = normalize(item.text or "")
 
+        # Too short or too long, not English, no model, or ready to score.
         if not (config.MIN_TEXT_CHARS <= len(text) <= config.MAX_TEXT_CHARS):
             findings[item.item_id] = ClassifierFinding(
                 status="unsupported",
@@ -113,6 +139,7 @@ def classify_texts(items: list[AnalyzeItem]) -> dict:
         else:
             to_score.append((item.item_id, text))
 
+    # Score all scorable texts at once.
     if to_score:
         try:
             predictions = classifier.predict([text for _, text in to_score])
@@ -120,21 +147,22 @@ def classify_texts(items: list[AnalyzeItem]) -> dict:
             logging.getLogger("realeye").exception("Text inference failed")
             predictions = None
 
+        # Record each text's prediction, or an error for all of them if the model failed.
         for i, (item_id, _) in enumerate(to_score):
+            # The model failed: every text in the batch gets an error.
             if predictions is None:
                 findings[item_id] = ClassifierFinding(status="error")
-                continue
-
-            p = predictions[i]
-            findings[item_id] = ClassifierFinding(
-                status="completed",
-                estimate=p.estimate,
-                label=p.label,
-                threshold=classifier.cutoff,
-                model_version=classifier.version,
-                analyzed_chars=p.analyzed_chars,
-                total_chars=p.total_chars,
-            )
+            else:
+                prediction = predictions[i]
+                findings[item_id] = ClassifierFinding(
+                    status="completed",
+                    estimate=prediction.estimate,
+                    label=prediction.label,
+                    threshold=classifier.cutoff,
+                    model_version=classifier.version,
+                    analyzed_chars=prediction.analyzed_chars,
+                    total_chars=prediction.total_chars,
+                )
 
     return findings
 
@@ -150,7 +178,18 @@ def item_result(
 
     C2PA and SynthID do not apply to text. An image that failed validation (image_error) is
     "unable to analyze", with the reason as its explanation (SRS 5.5.3).
+
+    Args:
+        item: The submitted item.
+        classifier: Its model finding.
+        image_error: Why the image failed validation, or None.
+        c2pa_status: The C2PA result for a valid image.
+        synthid_status: The SynthID result for a valid image.
+
+    Returns:
+        The item's result.
     """
+    # Provenance checks apply only to images.
     if item.type == "text":
         c2pa = C2PAFinding(status="not_applicable")
         synthid = SynthIDFinding(status="not_applicable")
@@ -162,6 +201,7 @@ def item_result(
 
     limitations = [config.LIMITATION]
 
+    # A rejected image overrides the rule's result.
     if image_error is not None:
         state = "unable_to_analyze"
         conflict = False
@@ -183,13 +223,61 @@ def item_result(
     )
 
 
+def analyze_image(item: AnalyzeItem) -> tuple[ItemResult, bool]:
+    """Validate one image item and, if it is valid, run C2PA and SynthID on it.
+
+    Args:
+        item: An image item.
+
+    Returns:
+        A tuple (result, is_valid). is_valid is False when the image failed validation.
+    """
+    # Validate the image before running detectors (SRS 5.5.3).
+    image_bytes, image_error = validate_image(
+        item.image_base64,
+        item.mime_type,
+    )
+
+    # The image model is not connected yet, so images get no classifier estimate.
+    classifier = ClassifierFinding(
+        status="unsupported",
+        reason="not_available",
+    )
+
+    # A rejected image gets an item-level "unable to analyze" result.
+    if image_error is not None:
+        return item_result(item, classifier, image_error=image_error), False
+
+    # Run C2PA and SynthID checks concurrently.
+    c2pa_status, synthid_status = run_image_detectors(
+        image_bytes,
+        item.mime_type,
+    )
+
+    result = item_result(
+        item,
+        classifier,
+        c2pa_status=c2pa_status,
+        synthid_status=synthid_status,
+    )
+    return result, True
+
+
 @app.post("/analyze", response_model=AnalyzeResponse)
 def analyze(body: AnalyzeRequest, request: Request):
     """Analyze a batch of up to 10 text and image items and return one result per item.
 
-    Errors: 429 over the rate limit (SRS 5.3.3.73), 400 for an empty request (SRS 5.3.3.3),
-    and 400 when no item could be analyzed (SRS 5.3.3.19). Invalid requests get 422 and bodies
-    over 16 MiB get 413 before this function runs (errors.py).
+    Invalid requests get 422 and bodies over 16 MiB get 413 before this function runs
+    (errors.py).
+
+    Args:
+        body: The validated request body.
+        request: The raw request, used for the caller's IP address.
+
+    Returns:
+        The results, in the same order as the items, or an error response: 429 over the rate
+        limit (SRS 5.3.3.73), 400 for an empty request (SRS 5.3.3.3), and 400 when no item
+        could be analyzed (SRS 5.3.3.19).
     """
     # Check the request limit before running detectors.
     rate_limit_response = check_rate_limit(request)
@@ -197,9 +285,10 @@ def analyze(body: AnalyzeRequest, request: Request):
     if rate_limit_response is not None:
         return rate_limit_response
 
+    # An empty request has nothing to analyze (SRS 5.3.3.3).
     if not body.items:
         return error_response(
-            400,
+            HTTPStatus.BAD_REQUEST,
             "no_items",
             "The request contains no items to analyze.",
         )
@@ -211,51 +300,15 @@ def analyze(body: AnalyzeRequest, request: Request):
     # Track images that pass validation.
     valid_image_count = 0
 
+    # Build each item's result, in request order.
     for item in body.items:
+        # Text was scored above; images are checked one at a time.
         if item.type == "text":
-            classifier = text_findings[item.item_id]
-            results.append(item_result(item, classifier))
-            continue
-
-        # Validate the image before running detectors (SRS 5.5.3).
-        image_bytes, image_error = validate_image(
-            item.image_base64,
-            item.mime_type,
-        )
-
-        # The image model is not connected yet, so images get no classifier estimate.
-        classifier = ClassifierFinding(
-            status="unsupported",
-            reason="not_available",
-        )
-
-        if image_error is not None:
-            results.append(
-                item_result(
-                    item,
-                    classifier,
-                    image_error=image_error,
-                )
-            )
-            continue
-
-        # This image passed validation.
-        valid_image_count += 1
-
-        # Run C2PA and SynthID checks concurrently.
-        c2pa_status, synthid_status = run_image_detectors(
-            image_bytes,
-            item.mime_type,
-        )
-
-        results.append(
-            item_result(
-                item,
-                classifier,
-                c2pa_status=c2pa_status,
-                synthid_status=synthid_status,
-            )
-        )
+            results.append(item_result(item, text_findings[item.item_id]))
+        else:
+            result, is_valid = analyze_image(item)
+            results.append(result)
+            valid_image_count += int(is_valid)
 
     # A valid image can be processed even when detectors
     # return unavailable or inconclusive.
@@ -265,9 +318,10 @@ def analyze(body: AnalyzeRequest, request: Request):
         result.classifier.status == "completed" for result in results
     )
 
+    # Nothing in the request could be analyzed (SRS 5.3.3.19).
     if not analyzable:
         return error_response(
-            400,
+            HTTPStatus.BAD_REQUEST,
             "no_analyzable_items",
             "None of the submitted items could be analyzed.",
         )

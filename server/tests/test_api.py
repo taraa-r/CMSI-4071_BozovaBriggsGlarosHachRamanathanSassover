@@ -4,6 +4,7 @@ from conftest import ENGLISH, SPANISH, FakeClassifier, image_bytes, image_item, 
 
 
 def test_health_reports_the_loaded_model(client):
+    """GET /health names the loaded model and the rule version."""
     body = client.get("/health").json()
     assert body == {
         "status": "ok",
@@ -14,6 +15,7 @@ def test_health_reports_the_loaded_model(client):
 
 
 def test_health_without_a_model(make_client):
+    """GET /health still answers when no model is loaded."""
     with make_client(None) as client:
         body = client.get("/health").json()
     assert body["model_loaded"] is False
@@ -21,6 +23,7 @@ def test_health_without_a_model(make_client):
 
 
 def test_english_text_above_the_cutoff_is_a_warning(client):
+    """An English text scored above the cutoff gets a classifier warning."""
     response = client.post("/analyze", json=request_body({"type": "text", "text": ENGLISH}))
     assert response.status_code == 200
     result = response.json()["results"][0]
@@ -32,6 +35,7 @@ def test_english_text_above_the_cutoff_is_a_warning(client):
 
 
 def test_english_text_below_the_cutoff_is_inconclusive(make_client):
+    """An English text scored below the cutoff is inconclusive."""
     with make_client(FakeClassifier(estimate=0.3)) as client:
         response = client.post("/analyze", json=request_body({"type": "text", "text": ENGLISH}))
     result = response.json()["results"][0]
@@ -40,18 +44,19 @@ def test_english_text_below_the_cutoff_is_inconclusive(make_client):
 
 
 def test_short_and_non_english_text_are_unsupported_in_a_mixed_batch(client):
+    """Short and non-English texts get "unsupported" with a reason; the batch still succeeds."""
     body = request_body(
         {"type": "text", "text": ENGLISH},
         {"type": "text", "text": "Too short."},
         {"type": "text", "text": SPANISH},
     )
     results = client.post("/analyze", json=body).json()["results"]
-    assert [r["classifier"]["status"] for r in results] == [
+    assert [result["classifier"]["status"] for result in results] == [
         "completed",
         "unsupported",
         "unsupported",
     ]
-    assert [r["classifier"]["reason"] for r in results] == [None, "length", "language"]
+    assert [result["classifier"]["reason"] for result in results] == [None, "length", "language"]
     assert results[1]["overall_state"] == "unable_to_analyze"
 
 
@@ -63,6 +68,7 @@ def test_request_with_nothing_analyzable_is_rejected(client):
 
 
 def test_missing_model_makes_text_unanalyzable(make_client):
+    """Without a model, a text-only request has nothing analyzable (400)."""
     with make_client(None) as client:
         response = client.post("/analyze", json=request_body({"type": "text", "text": ENGLISH}))
     assert response.status_code == 400
@@ -70,12 +76,14 @@ def test_missing_model_makes_text_unanalyzable(make_client):
 
 
 def test_empty_request_is_rejected(client):
+    """A request with no items gets 400 no_items (SRS 5.3.3.3)."""
     response = client.post("/analyze", json=request_body())
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "no_items"
 
 
 def test_more_than_ten_items_is_rejected(client):
+    """More than 10 items gets 422 (SRS 5.3.3.69)."""
     body = request_body(*[{"type": "text", "text": ENGLISH}] * 11)
     response = client.post("/analyze", json=body)
     assert response.status_code == 422
@@ -83,6 +91,8 @@ def test_more_than_ten_items_is_rejected(client):
 
 
 def test_items_must_carry_their_content(client):
+    """Text items need text; image items need image_base64 and mime_type."""
+    # Each kind of item without its content is rejected with its own message.
     for item, message in [
         ({"type": "text"}, "Text items must include non-empty text."),
         ({"type": "image", "mime_type": "image/png"}, "Image items must include image_base64."),
@@ -105,6 +115,7 @@ def test_body_over_16_mib_is_rejected(client):
 
 
 def test_valid_image_without_credentials(client):
+    """A valid image with no C2PA credentials is inconclusive."""
     response = client.post("/analyze", json=request_body(image_item(image_bytes())))
     assert response.status_code == 200
     result = response.json()["results"][0]
@@ -115,6 +126,7 @@ def test_valid_image_without_credentials(client):
 
 
 def test_bad_image_gets_an_item_level_result(client):
+    """An invalid image gets its own unable_to_analyze result instead of failing the request."""
     body = request_body(image_item(image_bytes()), image_item(image_bytes("GIF"), "image/png"))
     results = client.post("/analyze", json=body).json()["results"]
     assert results[1]["overall_state"] == "unable_to_analyze"
@@ -132,6 +144,7 @@ def test_requests_over_the_rate_limit_get_429(client):
 
 
 def test_extension_origin_passes_cors(client):
+    """The CORS preflight allows a chrome-extension:// origin."""
     response = client.options(
         "/analyze",
         headers={

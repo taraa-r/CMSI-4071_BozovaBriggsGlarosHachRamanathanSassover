@@ -47,6 +47,8 @@ CLIP_REVISION = "57c216476eefef5ab752ec549e440a49ae4ae5f3"  # pinned in DATASETS
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "image"
 SEED = 42
 BATCH = 64
+REAL_LABEL, AI_LABEL = 0, 1
+LOGIT_SCALE = 100  # CLIP's usual scale on image-text similarity before softmax
 
 # CLIP compares each image with these descriptions; the best match is the image's style.
 STYLES = {
@@ -61,6 +63,11 @@ MATCHED_SPLITS = ("train",)  # validation keeps every image (see the docstring)
 
 
 def parse_args():
+    """Read the command-line options.
+
+    Returns:
+        argparse.Namespace with data_dir and rescore.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
     parser.add_argument(
@@ -70,11 +77,25 @@ def parse_args():
 
 
 def style_scores(images: list[bytes], model, processor, device) -> pd.DataFrame:
+    """Score how well each image matches each STYLES description, using CLIP.
+
+    Args:
+        images: Image files' bytes.
+        model: The loaded CLIPModel.
+        processor: Its CLIPProcessor.
+        device: "cuda" or "cpu".
+
+    Returns:
+        One row per image with a p_<style> column per style (each row sums to 1).
+
+    Side effect: prints progress.
+    """
     with torch.no_grad():
         text = processor(text=list(STYLES.values()), return_tensors="pt", padding=True).to(device)
         text_features = model.get_text_features(**text)
         text_features = text_features / text_features.norm(dim=-1, keepdim=True)
         scores = []
+        # Score the images in batches.
         for start in range(0, len(images), BATCH):
             batch = [
                 Image.open(io.BytesIO(data)).convert("RGB")
@@ -83,58 +104,102 @@ def style_scores(images: list[bytes], model, processor, device) -> pd.DataFrame:
             pixels = processor(images=batch, return_tensors="pt").to(device)
             features = model.get_image_features(**pixels)
             features = features / features.norm(dim=-1, keepdim=True)
-            scores.append((100 * features @ text_features.T).softmax(dim=-1).cpu())
+            scores.append((LOGIT_SCALE * features @ text_features.T).softmax(dim=-1).cpu())
             print(f"\r  {min(start + BATCH, len(images)):,} / {len(images):,} images", end="")
     print()
     return pd.DataFrame(torch.cat(scores).numpy(), columns=[f"p_{name}" for name in STYLES])
 
 
 def style_group(df: pd.DataFrame) -> pd.Series:
+    """Put each image in a style group, splitting photos by how sure CLIP is.
+
+    Args:
+        df: Rows with style and p_photo columns.
+
+    Returns:
+        "photo (clear)", "photo (unclear)", or the style itself, per row.
+    """
     clear = (df["style"] == "photo") & (df["p_photo"] >= CLEAR_PHOTO_SCORE)
     group = df["style"].where(df["style"] != "photo", "photo (unclear)")
     return group.where(~clear, "photo (clear)")
 
 
 def match_styles(df: pd.DataFrame, rng: random.Random) -> pd.Series:
-    """keep flags: in every style group, keep the same number of real and AI images.
+    """Decide which images to keep: in every style group, the same number of real and AI.
 
     The larger side is trimmed at random, so the kept set stays balanced (real = AI) and no
-    style is more common on one side. Images are sorted by row_id first so reruns match."""
+    style is more common on one side. Images are sorted by row_id first so reruns match.
+
+    Args:
+        df: Rows with style_group, label and row_id columns.
+        rng: A seeded random generator.
+
+    Returns:
+        A boolean array over df's rows: True = keep.
+    """
     keep = set()
+    # Trim each style group separately.
     for _, rows in df.groupby("style_group"):
-        real = sorted(rows.index[rows["label"] == 0], key=lambda i: df.at[i, "row_id"])
-        ai = sorted(rows.index[rows["label"] == 1], key=lambda i: df.at[i, "row_id"])
-        n = min(len(real), len(ai))
-        keep |= set(rng.sample(real, n)) | set(rng.sample(ai, n))
+        real = sorted(
+            rows.index[rows["label"] == REAL_LABEL], key=lambda index: df.at[index, "row_id"]
+        )
+        ai = sorted(rows.index[rows["label"] == AI_LABEL], key=lambda index: df.at[index, "row_id"])
+        count = min(len(real), len(ai))
+        keep |= set(rng.sample(real, count)) | set(rng.sample(ai, count))
     return df.index.isin(keep)
 
 
 def style_table(df: pd.DataFrame) -> str:
-    counts = pd.crosstab(df["style_group"], df["label"].map({0: "real", 1: "AI"}))
+    """Format a table of image counts per style group, with each group's share of real / AI.
+
+    Args:
+        df: Rows with style_group and label columns.
+
+    Returns:
+        The table as text.
+    """
+    counts = pd.crosstab(df["style_group"], df["label"].map({REAL_LABEL: "real", AI_LABEL: "AI"}))
     shares = (counts / counts.sum() * 100).round(0).astype(int).astype(str).add("%")
     return counts.astype(str).add(" (").add(shares).add(")").to_string()
 
 
 def scored_split(split: str, args, saved: pd.DataFrame | None, clip: list) -> pd.DataFrame | None:
-    """One split's images with style scores: reused from styles.parquet when possible."""
+    """Load one split's images with style scores, reusing those in styles.parquet when possible.
+
+    Args:
+        split: "train" or "validation".
+        args: The command-line options (for data_dir).
+        saved: The existing styles.parquet, or None to run CLIP.
+        clip: [model, processor, device], or an empty list; filled in (loading CLIP)
+            the first time CLIP is needed, so a later split can reuse it.
+
+    Returns:
+        The split's rows with p_<style> columns, or None if the split hasn't been prepared.
+
+    Side effect: prints progress; may load CLIP into clip.
+    """
     files = sorted(args.data_dir.glob(f"{split}-*.parquet"))
+    # Nothing to label for this split yet.
     if not files:
         print(f"No {split} files in {args.data_dir}; run prepare_data.py first.")
         return None
     df = pd.concat(
-        pd.read_parquet(f, columns=["row_id", "label", "model", "type", "image_sha256"])
-        for f in files
+        pd.read_parquet(path, columns=["row_id", "label", "model", "type", "image_sha256"])
+        for path in files
     ).reset_index(drop=True)
     print(f"\n=== {split}: {len(df):,} images ===")
     score_cols = [f"p_{name}" for name in STYLES]
+    # Saved scores exist: reuse them if they cover every image of this split.
     if saved is not None:
         old = saved[saved["split"] == split].drop_duplicates("row_id").set_index("row_id")
+        # Same images as when the scores were saved.
         if set(df["row_id"]) <= set(old.index):
             print(
                 "  Reusing the CLIP style scores in styles.parquet (--rescore to run CLIP again)."
             )
             return df.join(old[score_cols], on="row_id")
         print("  styles.parquet doesn't cover these images (the data was rebuilt); running CLIP.")
+    # Load CLIP once, for the first split that needs it.
     if not clip:
         device = "cuda" if torch.cuda.is_available() else "cpu"
         print(f"  Loading CLIP on {device}...")
@@ -143,57 +208,66 @@ def scored_split(split: str, args, saved: pd.DataFrame | None, clip: list) -> pd
             CLIPProcessor.from_pretrained(CLIP_MODEL, revision=CLIP_REVISION),
             device,
         ]
-    images = pd.concat(pd.read_parquet(f, columns=["image"]) for f in files)["image"].tolist()
+    images = pd.concat(pd.read_parquet(path, columns=["image"]) for path in files)["image"].tolist()
     return pd.concat([df, style_scores(images, *clip)], axis=1)
 
 
-def main():
-    args = parse_args()
-    styles_path = args.data_dir / "styles.parquet"
-    saved = None
-    if styles_path.exists() and not args.rescore:
-        saved = pd.read_parquet(styles_path)
-        if not {f"p_{name}" for name in STYLES} <= set(saved.columns):
-            saved = None
+def label_split(df: pd.DataFrame, split: str) -> dict:
+    """Add the style columns and keep flags to one split, and print what was kept.
 
-    results, manifest_note, clip = [], {}, []
-    for split in ("train", "validation"):
-        df = scored_split(split, args, saved, clip)
-        if df is None:
-            continue
-        df["style"] = df[[f"p_{name}" for name in STYLES]].idxmax(axis=1).str.removeprefix("p_")
-        df["is_illustration"] = (df["style"] == "illustration") & (
-            df["p_illustration"] >= MIN_ILLUSTRATION_SCORE
-        )
-        df["style_group"] = style_group(df)
-        df["split"] = split
-        print("Style groups (count and share within real / AI):\n" + style_table(df))
-        if split in MATCHED_SPLITS:
-            df["keep"] = match_styles(df, random.Random(f"{SEED}-{split}"))
-            print("After matching:\n" + style_table(df[df["keep"]]))
-        else:
-            df["keep"] = True
-            print(
-                "Not matched: all images kept, so validation looks like the test set (results are reported by style)."
-            )
+    Args:
+        df: The split's images with style scores (from scored_split()); changed in place.
+        split: "train" or "validation". Splits in MATCHED_SPLITS are style-matched.
 
-        kept = df[df["keep"]]
+    Returns:
+        The split's manifest note: group counts before matching and the kept counts.
+
+    Side effect: adds style, is_illustration, style_group, split and keep columns to df,
+    and prints the style tables.
+    """
+    df["style"] = df[[f"p_{name}" for name in STYLES]].idxmax(axis=1).str.removeprefix("p_")
+    df["is_illustration"] = (df["style"] == "illustration") & (
+        df["p_illustration"] >= MIN_ILLUSTRATION_SCORE
+    )
+    df["style_group"] = style_group(df)
+    df["split"] = split
+    print("Style groups (count and share within real / AI):\n" + style_table(df))
+    # Train is matched by style; validation keeps every image.
+    if split in MATCHED_SPLITS:
+        df["keep"] = match_styles(df, random.Random(f"{SEED}-{split}"))
+        print("After matching:\n" + style_table(df[df["keep"]]))
+    else:
+        df["keep"] = True
         print(
-            f"Kept {(kept.label == 0).sum():,} real + {(kept.label == 1).sum():,} AI "
-            f"(dropped {(~df['keep']).sum():,} of {len(df):,}, {(~df['keep']).mean():.0%})"
+            "Not matched: all images kept, so validation looks like the test set (results are reported by style)."
         )
-        manifest_note[split] = {
-            "groups_before": {
-                f"{g} {'real' if label == 0 else 'ai'}": int(n)
-                for (g, label), n in df.groupby(["style_group", "label"]).size().items()
-            },
-            "kept_real": int((kept.label == 0).sum()),
-            "kept_ai": int((kept.label == 1).sum()),
-        }
-        results.append(df)
 
-    if not results:
-        return
+    kept = df[df["keep"]]
+    print(
+        f"Kept {(kept.label == REAL_LABEL).sum():,} real + {(kept.label == AI_LABEL).sum():,} AI "
+        f"(dropped {(~df['keep']).sum():,} of {len(df):,}, {(~df['keep']).mean():.0%})"
+    )
+    return {
+        "groups_before": {
+            f"{group} {'real' if label == REAL_LABEL else 'ai'}": int(count)
+            for (group, label), count in df.groupby(["style_group", "label"]).size().items()
+        },
+        "kept_real": int((kept.label == REAL_LABEL).sum()),
+        "kept_ai": int((kept.label == AI_LABEL).sum()),
+    }
+
+
+def save_results(args, styles_path: Path, results: list, manifest_note: dict) -> None:
+    """Write styles.parquet and record the matching settings in manifest.json.
+
+    Args:
+        args: The command-line options (for data_dir).
+        styles_path: Where styles.parquet goes.
+        results: The labeled splits.
+        manifest_note: Per-split notes from label_split().
+
+    Side effect: writes styles.parquet and manifest.json.
+    """
     pd.concat(results, ignore_index=True).to_parquet(styles_path, index=False)
     manifest_path = args.data_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
@@ -207,6 +281,36 @@ def main():
     }
     manifest_path.write_text(json.dumps(manifest, indent=2))
     print(f"\nSaved {styles_path}. Next: extract_features.py (features for the kept images).")
+
+
+def main():
+    """Score (or reuse scores for) each split's styles, match train by style, and save.
+
+    Side effect: may run CLIP; writes styles.parquet and updates manifest.json.
+    """
+    args = parse_args()
+    styles_path = args.data_dir / "styles.parquet"
+    saved = None
+    # Reuse saved scores unless --rescore was given.
+    if styles_path.exists() and not args.rescore:
+        saved = pd.read_parquet(styles_path)
+        # An old styles.parquet without every score column can't be reused.
+        if not {f"p_{name}" for name in STYLES} <= set(saved.columns):
+            saved = None
+
+    # clip starts empty; scored_split() loads CLIP into it the first time it is needed.
+    results, manifest_note, clip = [], {}, []
+    # Label each split that has been prepared.
+    for split in ("train", "validation"):
+        df = scored_split(split, args, saved, clip)
+        # Skip a split prepare_data.py hasn't written.
+        if df is not None:
+            manifest_note[split] = label_split(df, split)
+            results.append(df)
+
+    # Nothing to save if no split was found.
+    if results:
+        save_results(args, styles_path, results, manifest_note)
 
 
 if __name__ == "__main__":

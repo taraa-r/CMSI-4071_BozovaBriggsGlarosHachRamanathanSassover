@@ -1,5 +1,6 @@
-"""Combine detector findings into an overall RealEye result."""
+"""Combine detector findings into an overall RealEye result (SRS 5.1.1, 5.3.3.49-5.3.3.58)."""
 
+from . import config
 from .schemas import (
     C2PAFinding,
     ClassifierFinding,
@@ -19,9 +20,30 @@ SYNTHID_COMPLETED = {
     "not_detected",
 }
 
+# Explanation sentences for each C2PA and SynthID status on an image item.
+C2PA_IMAGE_EXPLANATIONS = {
+    "missing_credential": "No C2PA Content Credentials were found in this image.",
+    "invalid_credential": "The image contains C2PA credentials that failed validation.",
+    "unavailable": "C2PA inspection could not establish trusted provenance for this image.",
+    "error": "C2PA inspection encountered an error.",
+}
+
+SYNTHID_IMAGE_EXPLANATIONS = {
+    "unavailable": "SynthID detection is not currently available.",
+    "error": "SynthID detection encountered an error.",
+    "not_detected": "No SynthID watermark was detected.",
+}
+
 
 def percent(value: float) -> str:
-    """Format 0.8118 as "81%"."""
+    """Format a 0-1 fraction as a whole percentage.
+
+    Args:
+        value: A fraction such as 0.8118.
+
+    Returns:
+        The percentage as text, such as "81%".
+    """
     return f"{round(value * 100)}%"
 
 
@@ -30,7 +52,7 @@ def evaluate(
     c2pa: C2PAFinding,
     synthid: SynthIDFinding,
 ):
-    """Return (overall_state, conflict, warning_evidence, explanation) for one item.
+    """Decide one item's overall result from its three findings.
 
     Precedence (SRS 5.1.1, 5.3.3.49-5.3.3.58):
       warning            any trigger: estimate >= its threshold, a verified C2PA AI assertion,
@@ -39,8 +61,16 @@ def evaluate(
       unable_to_analyze  otherwise
     conflict is true when another method triggered but the classifier estimate was below its
     threshold. It never changes the state (SRS 5.3.3.54).
-    """
 
+    Args:
+        classifier: The text or image model finding.
+        c2pa: The C2PA Content Credentials finding.
+        synthid: The SynthID watermark finding.
+
+    Returns:
+        A tuple (overall_state, conflict, warning_evidence, explanation), where
+        warning_evidence lists the methods that triggered ("classifier", "c2pa", "synthid").
+    """
     classifier_done = classifier.status == "completed" and classifier.estimate is not None
 
     classifier_trigger = (
@@ -49,6 +79,7 @@ def evaluate(
         and classifier.estimate >= classifier.threshold
     )
 
+    # List every method that triggered a warning, in a fixed order.
     evidence = []
 
     if classifier_trigger:
@@ -64,6 +95,7 @@ def evaluate(
         classifier_done or c2pa.status in C2PA_COMPLETED or synthid.status in SYNTHID_COMPLETED
     )
 
+    # Apply the precedence: warning, then inconclusive, then unable to analyze.
     if evidence:
         state = "warning"
     elif completed:
@@ -91,28 +123,72 @@ def explain(
     synthid: SynthIDFinding,
     evidence: list[str],
 ) -> str:
-    """Build the plain-language explanation shown to users (SRS 5.3.3.56)."""
+    """Build the plain-language explanation shown to users (SRS 5.3.3.56).
+
+    Args:
+        state: The item's overall state from evaluate() (not used in the text yet).
+        classifier: The model finding.
+        c2pa: The C2PA finding.
+        synthid: The SynthID finding.
+        evidence: The methods that triggered a warning.
+
+    Returns:
+        One or more sentences joined by spaces.
+    """
+    # Images have no text classifier yet, so they are explained by their C2PA and SynthID
+    # results; text is explained by its model estimate or the reason it was not analyzed.
+    if classifier.reason == "not_available":
+        parts = explain_image_checks(c2pa, synthid)
+    else:
+        parts = explain_text_check(classifier, evidence)
+
+    # Mention the provenance methods that triggered the warning.
+    if "c2pa" in evidence:
+        parts.append("Verified content credentials indicate AI-generated content.")
+
+    if "synthid" in evidence:
+        parts.append("A SynthID watermark was detected.")
+
+    return " ".join(parts)
+
+
+def explain_image_checks(c2pa: C2PAFinding, synthid: SynthIDFinding) -> list[str]:
+    """Explain an image item's C2PA and SynthID results.
+
+    Args:
+        c2pa: The C2PA finding.
+        synthid: The SynthID finding.
+
+    Returns:
+        Zero, one or two sentences. Statuses with nothing to say (such as a verified
+        assertion, which is explained separately as evidence) add no sentence.
+    """
     parts = []
 
-    if classifier.reason == "not_available":
-        # Image item: the text classifier does not apply.
-        if c2pa.status == "missing_credential":
-            parts.append("No C2PA Content Credentials were found in this image.")
-        elif c2pa.status == "invalid_credential":
-            parts.append("The image contains C2PA credentials that failed validation.")
-        elif c2pa.status == "unavailable":
-            parts.append("C2PA inspection could not establish trusted provenance for this image.")
-        elif c2pa.status == "error":
-            parts.append("C2PA inspection encountered an error.")
+    # Add a sentence for each status that has one.
+    if c2pa.status in C2PA_IMAGE_EXPLANATIONS:
+        parts.append(C2PA_IMAGE_EXPLANATIONS[c2pa.status])
 
-        if synthid.status == "unavailable":
-            parts.append("SynthID detection is not currently available.")
-        elif synthid.status == "error":
-            parts.append("SynthID detection encountered an error.")
-        elif synthid.status == "not_detected":
-            parts.append("No SynthID watermark was detected.")
+    if synthid.status in SYNTHID_IMAGE_EXPLANATIONS:
+        parts.append(SYNTHID_IMAGE_EXPLANATIONS[synthid.status])
 
-    elif classifier.status == "completed" and classifier.estimate is not None:
+    return parts
+
+
+def explain_text_check(classifier: ClassifierFinding, evidence: list[str]) -> list[str]:
+    """Explain a text item's model estimate, or why the text was not analyzed.
+
+    Args:
+        classifier: The text model finding.
+        evidence: The methods that triggered a warning.
+
+    Returns:
+        One or two sentences.
+    """
+    parts = []
+
+    # A completed estimate is compared with the cutoff; otherwise give the reason it is missing.
+    if classifier.status == "completed" and classifier.estimate is not None:
         side = "at or above" if "classifier" in evidence else "below"
 
         parts.append(
@@ -122,6 +198,7 @@ def explain(
             f"({percent(classifier.threshold)})."
         )
 
+        # The model reads only the first part of long texts; say so when that happened.
         if (
             classifier.analyzed_chars
             and classifier.total_chars
@@ -138,7 +215,7 @@ def explain(
             f"Not analyzed: the text has "
             f"{classifier.total_chars:,} characters, "
             "and RealEye analyzes text of "
-            "200 to 5,000 characters."
+            f"{config.MIN_TEXT_CHARS:,} to {config.MAX_TEXT_CHARS:,} characters."
         )
 
     elif classifier.reason == "language":
@@ -147,10 +224,4 @@ def explain(
     else:
         parts.append("Not analyzed: the text model is not available on the server right now.")
 
-    if "c2pa" in evidence:
-        parts.append("Verified content credentials indicate AI-generated content.")
-
-    if "synthid" in evidence:
-        parts.append("A SynthID watermark was detected.")
-
-    return " ".join(parts)
+    return parts

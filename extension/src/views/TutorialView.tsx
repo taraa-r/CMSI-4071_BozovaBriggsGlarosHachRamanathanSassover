@@ -12,6 +12,16 @@ interface Props {
   onSkip: () => void;
 }
 
+/**
+ * Render one tutorial page with Back, Next/Finish and Skip buttons.
+ *
+ * @param props.step The page shown (from 0).
+ * @param props.setStep Changes the page.
+ * @param props.headingRef Gets the page title, which Popup focuses.
+ * @param props.onFinish Called by "Finish" on the last page.
+ * @param props.onSkip Called by "Skip Tutorial".
+ * @returns The tutorial card.
+ */
 export default function TutorialView({ step, setStep, headingRef, onFinish, onSkip }: Props) {
   return (
     <section className="tutorial-card" aria-labelledby="realeye-tutorial-title">

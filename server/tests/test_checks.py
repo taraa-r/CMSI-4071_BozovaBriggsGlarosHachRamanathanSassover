@@ -36,6 +36,8 @@ def encode(data):
 
 
 def test_valid_images_pass():
+    """Small JPEG, PNG and WebP images pass validation unchanged."""
+    # Each supported format, with its matching MIME type.
     for fmt, mime_type in [("JPEG", "image/jpeg"), ("PNG", "image/png"), ("WEBP", "image/webp")]:
         data = image_bytes(fmt)
         assert validate_image(encode(data), mime_type) == (data, None)
