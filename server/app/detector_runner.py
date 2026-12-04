@@ -1,12 +1,8 @@
-
 """Run independent image detectors concurrently with one shared deadline."""
 
 import logging
 import time
-from concurrent.futures import (
-    ThreadPoolExecutor,
-    TimeoutError as FutureTimeoutError,
-)
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from threading import BoundedSemaphore
 
 from .c2pa_check import check_c2pa
@@ -14,6 +10,7 @@ from .c2pa_check import check_c2pa
 logger = logging.getLogger("realeye.detectors")
 
 DETECTOR_TIMEOUT_SECONDS = 5
+# At most this many checks run at once across all requests; extras return "unavailable".
 MAX_ACTIVE_CHECKS = 8
 
 _executor = ThreadPoolExecutor(
@@ -24,7 +21,11 @@ _slots = BoundedSemaphore(MAX_ACTIVE_CHECKS)
 
 
 def check_synthid(image_bytes: bytes, mime_type: str) -> str:
-    """SynthID is not integrated yet."""
+    """Placeholder: always "unavailable".
+
+    No authorized programmatic SynthID detector has been connected (SRS 5.5.1.5). Replace this
+    function when one is; run_image_detectors already gives it the 5-second limit.
+    """
     return "unavailable"
 
 
@@ -67,18 +68,10 @@ def run_image_detectors(image_bytes: bytes, mime_type: str):
 
     deadline = time.monotonic() + DETECTOR_TIMEOUT_SECONDS
 
-    c2pa_future = _submit_detector(
-        check_c2pa, image_bytes, mime_type
-    )
-    synthid_future = _submit_detector(
-        check_synthid, image_bytes, mime_type
-    )
+    c2pa_future = _submit_detector(check_c2pa, image_bytes, mime_type)
+    synthid_future = _submit_detector(check_synthid, image_bytes, mime_type)
 
-    c2pa_status = _get_result(
-        c2pa_future, "C2PA", deadline
-    )
-    synthid_status = _get_result(
-        synthid_future, "SynthID", deadline
-    )
+    c2pa_status = _get_result(c2pa_future, "C2PA", deadline)
+    synthid_status = _get_result(synthid_future, "SynthID", deadline)
 
     return c2pa_status, synthid_status

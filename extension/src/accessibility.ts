@@ -1,3 +1,6 @@
+// Text shown in the popup: the scan mode buttons and the Help view.
+
+/** Title and description of the two scan mode buttons. */
 export const POPUP_MODE_COPY = {
   screen: {
     title: "Screen Scan",
@@ -9,6 +12,7 @@ export const POPUP_MODE_COPY = {
   },
 } as const;
 
+/** The numbered steps in the Help view. */
 export const HELP_STEPS = [
   "Open a webpage you want to check.",
   "Click the RealEye extension icon.",
@@ -19,17 +23,10 @@ export const HELP_STEPS = [
   "Dismiss warnings or close the results when finished.",
 ] as const;
 
+/** What each result label means, shown in the Help view. */
 export const RESULT_MEANINGS = {
   possibleAi: "Possible AI indicates a warning result that matched a configured AI signal.",
   noAi: "No AI signs found means no configured warning signal was triggered.",
   inconclusive: "Inconclusive means the available checks did not produce a strong enough result.",
   skipped: "Skipped means the text was outside the required 200–5000 character range and was not sent to the backend.",
 } as const;
-
-export function isAccessibleTargetSize(width: number, height: number): boolean {
-  return width >= 24 && height >= 24;
-}
-
-export function isKeyboardActivation(key: string): boolean {
-  return key === "Enter" || key === " " || key === "Spacebar";
-}

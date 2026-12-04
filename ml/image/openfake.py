@@ -21,10 +21,72 @@ MAX_PIXELS = 16_000_000
 MAX_BYTES = 10 * 1024 * 1024
 
 # Standard JPEG luminance table at quality 50, used to estimate an image's JPEG quality.
-STANDARD_LUMA = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
-                 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
-                 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
-                 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99]
+STANDARD_LUMA = [
+    16,
+    11,
+    10,
+    16,
+    24,
+    40,
+    51,
+    61,
+    12,
+    12,
+    14,
+    19,
+    26,
+    58,
+    60,
+    55,
+    14,
+    13,
+    16,
+    24,
+    40,
+    57,
+    69,
+    56,
+    14,
+    17,
+    22,
+    29,
+    51,
+    87,
+    80,
+    62,
+    18,
+    22,
+    37,
+    56,
+    68,
+    109,
+    103,
+    77,
+    24,
+    35,
+    55,
+    64,
+    81,
+    104,
+    113,
+    92,
+    49,
+    64,
+    78,
+    87,
+    103,
+    121,
+    120,
+    101,
+    72,
+    92,
+    95,
+    98,
+    112,
+    100,
+    103,
+    99,
+]
 
 
 def split_files(fs: HfFileSystem, split: str) -> list[str]:
@@ -33,7 +95,9 @@ def split_files(fs: HfFileSystem, split: str) -> list[str]:
 
 def read_labels(fs: HfFileSystem, path: str):
     with fs.open(path) as f:
-        return pq.ParquetFile(f).read(columns=["label", "model", "type", "image_sha256"]).to_pandas()
+        return (
+            pq.ParquetFile(f).read(columns=["label", "model", "type", "image_sha256"]).to_pandas()
+        )
 
 
 def row_groups(fs: HfFileSystem, files: list[str], rng: random.Random):
@@ -63,8 +127,10 @@ def num_row_groups(fs: HfFileSystem, path: str, attempts: int = 3) -> int:
             with fs.open(path) as f:
                 return pq.ParquetFile(f).num_row_groups
         except Exception as error:  # e.g. the wifi dropped
-            print(f"  Couldn't open {path.rsplit('/', 1)[-1]} ({type(error).__name__}), "
-                  + ("retrying in 30 s" if attempt + 1 < attempts else "skipping it"))
+            print(
+                f"  Couldn't open {path.rsplit('/', 1)[-1]} ({type(error).__name__}), "
+                + ("retrying in 30 s" if attempt + 1 < attempts else "skipping it")
+            )
             if attempt + 1 < attempts:
                 time.sleep(30)
     return 0
@@ -110,8 +176,11 @@ def describe_image(data: bytes) -> dict:
     info["bytes"] = len(data)
     info["megapixels"] = width * height / 1e6
     info["within_srs_limits"] = (
-        info["format"] in FORMATS and not info["animated"]
-        and MIN_SIDE <= width <= MAX_SIDE and MIN_SIDE <= height <= MAX_SIDE
-        and width * height <= MAX_PIXELS and len(data) <= MAX_BYTES
+        info["format"] in FORMATS
+        and not info["animated"]
+        and MIN_SIDE <= width <= MAX_SIDE
+        and MIN_SIDE <= height <= MAX_SIDE
+        and width * height <= MAX_PIXELS
+        and len(data) <= MAX_BYTES
     )
     return info

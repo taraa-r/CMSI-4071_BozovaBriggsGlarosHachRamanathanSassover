@@ -119,23 +119,31 @@ A full-page scan with more items sends several requests with the same `scan_id`.
 
 ### Errors
 
-| HTTP | When | SRS |
-|---|---|---|
-| `400` | No supported items, or malformed request | 5.3.3.3 |
-| `403` | Browser `Origin` is not the RealEye extension | 5.3.3.74 |
-| `413` | Body over 16 MiB | 5.3.3.68 |
-| `422` | More than 10 items, or an image outside format/size limits | 5.3.3.69, 5.3.3.72 |
-| `429` | Over 60 requests/minute from one IP; includes `Retry-After` header | 5.3.3.73 |
+| HTTP | `code` | When | SRS |
+|---|---|---|---|
+| `400` | `no_items` | The request has no items | 5.3.3.3 |
+| `400` | `no_analyzable_items` | No item could be analyzed (e.g. every text is too short or not English, and no image passed validation) | 5.3.3.19 |
+| `400` | `invalid_request` | The `Content-Length` header is not a number | |
+| `413` | `request_too_large` | Body over 16 MiB | 5.3.3.68 |
+| `422` | `invalid_request` | The body doesn't match the request format, including more than 10 items | 5.3.3.69 |
+| `429` | `rate_limit_exceeded` | Over 60 requests/minute from one IP; includes `Retry-After` header | 5.3.3.73 |
+| `500` | `server_error` | Unexpected server error | |
+
+An image outside the format or size limits (5.3.3.72) does not fail the request: that item comes back
+`unable_to_analyze` with the reason in `explanation`, and the other items are analyzed as usual.
+
+Not implemented yet: `403` when the browser `Origin` is not the RealEye extension (5.3.3.74). For now
+CORS only stops browsers on other sites from reading the response.
 
 Error body:
 
 ```json
-{ "error": { "code": "too_many_items", "message": "A request may contain at most 10 items." } }
+{ "error": { "code": "invalid_request", "message": "items: List should have at most 10 items after validation, not 11" } }
 ```
 
 ## `GET /health`
 
-Returns `{"status": "ok", "model_loaded": true, "model_version": "distilroberta-base-20261030-0247", "rule_version": "rule-1.0"}`. `model_loaded` is `false` when the model folder is missing (see README); the server still answers, and text items come back `unable_to_analyze`.
+Returns `{"status": "ok", "model_loaded": true, "model_version": "distilroberta-base-20261030-0247", "rule_version": "rule-1.0"}`. `model_loaded` is `false` when the model folder is missing (see README); the server still answers, but text items can't be analyzed (a request with only text items gets `400 no_analyzable_items`).
 
 ## Not in this draft yet
 

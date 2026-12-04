@@ -1,6 +1,6 @@
 # RealEye — Progress
 
-*Last updated: October 13, 2026*
+*Last updated: December 3, 2026*
 
 ## Build plan
 
@@ -9,19 +9,26 @@
 | 0 | Repo setup: `extension/`, `server/`, `ml/` | ✅ Done |
 | 1 | Agree on the API contract (`docs/api-contract.md`) | ✅ Done |
 | 2 | End-to-end skeleton with a **fake** model: popup → page text → server → results in popup | ✅ Done (tested Oct 13) |
-| 3 | Three parallel tracks (see below) | ⏭ Next |
-| 4 | Replace the fake model with the real trained models | |
-| 5 | Share links (SQLite, 7-day expiry) | |
-| 6 | Testing: accessibility, keyboard, timing targets (SRS 5.4), held-out model evaluation | |
-| 7 | Deploy the server on an HTTPS Linux host; package the extension | |
+| 3 | Three parallel tracks (see below) | ✅ Mostly done (see "Not done yet") |
+| 4 | Replace the fake model with the real trained models | 🟡 Text model connected (Nov 7). Image model trained and tested, not connected yet |
+| 5 | Share links (SQLite, 7-day expiry) | Not started |
+| 6 | Testing: accessibility, keyboard, timing targets (SRS 5.4), held-out model evaluation | 🟡 Held-out evaluation done for both models; server and extension have automated tests |
+| 7 | Deploy the server on an HTTPS Linux host; package the extension | Not started |
 
-### Stage 3 tracks (can run in parallel thanks to the contract)
+### Stage 3 tracks
 
-| Track | Work |
-|---|---|
-| **A. Extension + page** | Image extraction, scans over 10 items (multiple requests), progress + cancel, results panel, inline warning labels on the page, help view |
-| **B. Server** | Input limits (text length/language, image size/format), 413/403/429 errors, the warning rule as a tested function, C2PA check |
-| **C. ML** | Collect + license datasets, train/validation/test splits, fine-tune text + image models, pick thresholds on validation data, measure F1 ≥ 0.75 and false-positive rate ≤ 10% |
+| Track | Work | Status |
+|---|---|---|
+| **A. Extension + page** | Scans over 10 items (multiple requests), results panel, inline warning labels on the page, help view, tutorial | ✅ Done for text. Image extraction not started |
+| **B. Server** | Input limits (text length/language, image size/format), 413/429 errors, the warning rule as a tested function, C2PA check | ✅ Done. The 403 origin check is not implemented |
+| **C. ML** | Datasets, splits, fine-tuning, thresholds chosen on validation data, F1 ≥ 0.75 and false-positive rate ≤ 10% | ✅ Done for both models (results below) |
+
+## Model results on the held-out test sets
+
+| Model | F1 (target ≥ 0.75) | False-positive rate (target ≤ 10%) | Details |
+|---|---|---|---|
+| Text: `distilroberta-base-20261030-0247` | 0.893 | 5.9% | `ml/text/ERROR_ANALYSIS.md` |
+| Image: `clip-mlp-20261113-0104` | 0.847 | 7.2% | `ml/image/FINAL_TEST_RESULTS.md` |
 
 ## Decisions so far
 
@@ -30,31 +37,33 @@
   - Images are sent as **base64 inside the JSON** (simpler; multipart can replace it later without changing other fields).
   - `item_id` is a **UUID** created by the extension.
   - More than 10 items → **HTTP 422** (request is readable but breaks a rule). Empty request → 400.
+  - An image that fails validation gets an item-level `unable_to_analyze` result instead of failing the whole request.
 - **SynthID:** plan for `"unavailable"` from day one — Google may not offer a detector API we're allowed to use. The SRS allows this.
+- **Code style:** Python is formatted and linted with ruff (`pyproject.toml`), the extension with prettier (`extension/.prettierrc.json`).
 
 ## What exists now
 
-**`server/`**
-- `app/schemas.py` — the request/response format as Pydantic models (FastAPI uses these to reject bad requests automatically).
-- `app/main.py` — `GET /health` and `POST /analyze`. The only fake part is `fake_result()`: every item gets estimate 0.5, label "human", state "inconclusive", C2PA/SynthID "unavailable" (C2PA "not_applicable" for text). **When models are ready, only this function changes.**
-- Auto-generated API test page at http://127.0.0.1:8000/docs while the server runs.
+**`server/`** (see `server/README.md`)
+- `GET /health` and `POST /analyze`, with the calibrated text model, English check, image validation, C2PA verification, a 60 requests/minute rate limit and a 16 MiB body limit.
+- pytest tests in `server/tests/` (they use a stand-in for the text model, so no download is needed).
 
 **`extension/`**
-- `src/extract.ts` — runs inside the webpage; collects up to 10 `<p>`/`<li>`/`<blockquote>` blocks of 200–5000 characters, no duplicates. Text only for now.
-- `src/api.ts` — TypeScript types matching the contract + `analyze()` which calls the server.
-- `src/Popup.tsx` — Start scan button, "Scanning...", results list, "Service unavailable" if the server is down.
-- `public/manifest.json` — permissions: `activeTab`, `scripting`, and the local server `http://127.0.0.1:8000`.
+- Screen Scan (visible text) and Selected Content (selected text). Text outside 200–5,000 characters is listed as skipped.
+- Results in the popup, 15 per page, and "Possible AI" outlines with Open Explanation and Dismiss on the page.
+- First-run tutorial, a one-time upload notice, and a Help view.
+- Unit tests in `extension/src/*.test.ts` (`npm test`, needs Node 22).
 
-**`ml/`** — empty except a README.
+**`ml/`** (see `ml/README.md`)
+- Data preparation, training, calibration and one-time test scripts for the text (MAGE) and image (OpenFake) models, with write-ups of each step.
 
-## Known limitations of the skeleton
+## Not done yet
 
-- Results are fake (always 50%).
-- Text only; no images yet.
-- Max 10 text blocks per scan (SRS allows 100 text + 50 images via multiple requests).
+- The image model is not connected to the server, and the extension doesn't extract images.
+- C2PA: the signature is verified, but the AI assertion isn't read yet. SynthID is always `unavailable`.
+- No 403 check on the request `Origin`.
+- Share links (Stage 5) and deployment (Stage 7).
 - Server URL is hard-coded to `http://127.0.0.1:8000` (local only; production must be HTTPS).
-- No inline warnings on the page yet — results only show in the popup.
-- No rate limiting, origin check, or size limits on the server yet.
+- Open items from the SRS/SDD review are listed in `docs/ARCHITECTURE_TODO.md`.
 
 ## Note
 

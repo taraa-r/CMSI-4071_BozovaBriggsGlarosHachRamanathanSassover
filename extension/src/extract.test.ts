@@ -2,17 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  applyRealEyeHighlights,
-  extractTextBlocks,
-  extractVisibleTextBlocks,
-  extractSelectedTextBlocks,
-  getVisibleTextExtractionDiagnostics,
-  sortRealEyeItems,
-  paginateRealEyeItems,
-  getPageHighlightPayload,
-  isActiveScanToken,
-} from "./extract.ts";
+import { applyRealEyeHighlights, extractSelectedTextBlocks, extractVisibleTextBlocks } from "./extract.ts";
 
 type StyleMap = {
   display?: string;
@@ -89,7 +79,10 @@ class FakeElement {
   }
 
   matches(selector: string): boolean {
-    const selectors = selector.split(",").map((part) => part.trim()).filter(Boolean);
+    const selectors = selector
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
 
     return selectors.some((part) => {
       if (part === "") return false;
@@ -210,7 +203,7 @@ function setGlobalDom(root: FakeElement) {
   });
 }
 
-test("extractTextBlocks prefers readable article content and ignores navigation and hidden text", () => {
+test("extractVisibleTextBlocks prefers readable article content and ignores navigation and hidden text", () => {
   const body = new FakeElement("body");
   const nav = new FakeElement("nav");
   nav.textContent = "Home About Contact Blog";
@@ -236,14 +229,14 @@ test("extractTextBlocks prefers readable article content and ignores navigation 
 
   setGlobalDom(body);
 
-  const blocks = extractTextBlocks();
+  const blocks = extractVisibleTextBlocks();
 
   assert.equal(blocks.length, 1);
   assert.ok(blocks[0].text.includes("This article describes a detailed product review"));
   assert.ok(!blocks[0].text.includes("Home About Contact"));
 });
 
-test("extractTextBlocks remains executable after serialization", () => {
+test("extractVisibleTextBlocks remains executable after serialization", () => {
   const body = new FakeElement("body");
   const article = new FakeElement("article");
   const paragraph = new FakeElement("p");
@@ -254,7 +247,7 @@ test("extractTextBlocks remains executable after serialization", () => {
 
   setGlobalDom(body);
 
-  const serializedFunction = extractTextBlocks.toString();
+  const serializedFunction = extractVisibleTextBlocks.toString();
   const injected = new Function(`return (${serializedFunction})`)();
   const blocks = injected();
 
@@ -283,7 +276,7 @@ test("injected extraction and highlight functions remain self-contained after se
   );
 });
 
-test("extractTextBlocks represents text below the minimum length requirement as skipped", () => {
+test("extractVisibleTextBlocks represents text below the minimum length requirement as skipped", () => {
   const body = new FakeElement("body");
   const paragraph = new FakeElement("p");
   paragraph.textContent = "Too short to scan.";
@@ -291,14 +284,14 @@ test("extractTextBlocks represents text below the minimum length requirement as 
 
   setGlobalDom(body);
 
-  const blocks = extractTextBlocks();
+  const blocks = extractVisibleTextBlocks();
   assert.equal(blocks.length, 1);
   assert.equal(blocks[0].skipped, true);
   assert.equal(blocks[0].skipReason, "too_short");
   assert.equal(blocks[0].skipExplanation, "Too short to analyze");
 });
 
-test("extractTextBlocks deduplicates nested article content", () => {
+test("extractVisibleTextBlocks deduplicates nested article content", () => {
   const body = new FakeElement("body");
   const article = new FakeElement("article");
   const intro = new FakeElement("p");
@@ -311,7 +304,7 @@ test("extractTextBlocks deduplicates nested article content", () => {
 
   setGlobalDom(body);
 
-  const blocks = extractTextBlocks();
+  const blocks = extractVisibleTextBlocks();
   assert.equal(blocks.length, 1);
 });
 
@@ -337,8 +330,8 @@ test("extractVisibleTextBlocks filters to viewport content and tags the source e
   const blocks = extractVisibleTextBlocks();
   assert.equal(blocks.length, 1);
   assert.ok(blocks[0].text.includes("visible within the current browser viewport"));
-  assert.equal(document.body.querySelectorAll('[data-realeye-element-id]').length, 1);
-  const markerId = document.body.querySelector('[data-realeye-element-id]')?.getAttribute('data-realeye-element-id');
+  assert.equal(document.body.querySelectorAll("[data-realeye-element-id]").length, 1);
+  const markerId = document.body.querySelector("[data-realeye-element-id]")?.getAttribute("data-realeye-element-id");
   assert.ok(markerId);
 });
 
@@ -360,44 +353,24 @@ test("extractVisibleTextBlocks keeps visible text when the parent box is zero-si
 
   setGlobalDom(body);
 
-  const diagnostics = getVisibleTextExtractionDiagnostics();
-  assert.equal(diagnostics.noCandidates, 0);
-  assert.equal(diagnostics.viewportExcluded, 0);
-
   const blocks = extractVisibleTextBlocks();
   assert.equal(blocks.length, 1);
   assert.ok(blocks[0].text.includes("This visible article text is rendered by a child span"));
 });
 
-test("sortRealEyeItems puts warnings first, human results next, and skipped items last", () => {
-  const classified = [
-    { item_id: "human", overall_state: "inconclusive" as const },
-    { item_id: "warning", overall_state: "warning" as const },
-  ];
-  const skipped = [{
-    item_id: "skipped",
-    domMarkerId: "realeye-short",
-    text: "Short",
-    explanation: "Too short to analyze",
-  }];
-
-  const ordered = sortRealEyeItems(classified, skipped);
-  assert.deepEqual(ordered.map((entry) =>
-    entry.kind === "skipped" ? entry.item.item_id : entry.result.item_id
-  ), ["warning", "human", "skipped"]);
-});
-
-test("extractTextBlocks includes blockquotes and figcaptions without duplicate nested paragraphs", () => {
+test("extractVisibleTextBlocks includes blockquotes and figcaptions without duplicate nested paragraphs", () => {
   const body = new FakeElement("body");
   const article = new FakeElement("article");
   const quote = new FakeElement("blockquote");
   const quoteParagraph = new FakeElement("p");
-  quoteParagraph.textContent = "A clearly attributed quotation that contains enough substantive wording to qualify as an individual text block. It is nested inside a blockquote and should not be extracted twice.";
+  quoteParagraph.textContent =
+    "A clearly attributed quotation that contains enough substantive wording to qualify as an individual text block. It is nested inside a blockquote and should not be extracted twice.";
   quote.appendChild(quoteParagraph);
 
   const figure = new FakeElement("figure");
   const caption = new FakeElement("figcaption");
-  caption.textContent = "This image caption is also eligible text and provides meaningful context for readers while remaining separate from the surrounding article paragraph content.";
+  caption.textContent =
+    "This image caption is also eligible text and provides meaningful context for readers while remaining separate from the surrounding article paragraph content.";
   figure.appendChild(caption);
 
   article.appendChild(quote);
@@ -405,47 +378,23 @@ test("extractTextBlocks includes blockquotes and figcaptions without duplicate n
   body.appendChild(article);
   setGlobalDom(body);
 
-  const blocks = extractTextBlocks();
+  const blocks = extractVisibleTextBlocks();
   assert.equal(blocks.filter((block) => block.text.includes("clearly attributed quotation")).length, 1);
   assert.equal(blocks.filter((block) => block.text.includes("image caption is also eligible")).length, 1);
 });
 
-test("extractTextBlocks represents excessively long blocks as skipped", () => {
+test("extractVisibleTextBlocks represents excessively long blocks as skipped", () => {
   const body = new FakeElement("body");
   const paragraph = new FakeElement("p");
   paragraph.textContent = "A".repeat(5001);
   body.appendChild(paragraph);
   setGlobalDom(body);
 
-  const blocks = extractTextBlocks();
+  const blocks = extractVisibleTextBlocks();
   assert.equal(blocks.length, 1);
   assert.equal(blocks[0].skipped, true);
   assert.equal(blocks[0].skipReason, "too_long");
   assert.equal(blocks[0].skipExplanation, "Too long to analyze");
-});
-
-test("paginateRealEyeItems shows 15-result pages and preserves range metadata", () => {
-  const items = Array.from({ length: 42 }, (_, index) => index);
-  assert.equal(paginateRealEyeItems(items, 0).items.length, 15);
-  assert.equal(paginateRealEyeItems(items, 0).start, 0);
-  assert.equal(paginateRealEyeItems(items, 1).start, 15);
-  assert.equal(paginateRealEyeItems(items, 2).end, 42);
-  assert.equal(paginateRealEyeItems(items, 99).end, 42);
-});
-
-test("getPageHighlightPayload only includes warning results on the current page", () => {
-  const ordered = [
-    { kind: "classified" as const, result: { item_id: "w1", overall_state: "warning" as const, explanation: "Actual warning explanation" } },
-    { kind: "classified" as const, result: { item_id: "h1", overall_state: "inconclusive" as const } },
-    { kind: "skipped" as const, item: { item_id: "s1", domMarkerId: "m-s1", text: "Short", explanation: "Too short" } },
-  ];
-  const payload = getPageHighlightPayload(ordered, new Map([["w1", "m-w1"]]), 0);
-  assert.deepEqual(payload, [{ item_id: "w1", domMarkerId: "m-w1", overall_state: "warning", explanation: "Actual warning explanation" }]);
-});
-
-test("isActiveScanToken rejects stale scans after cancellation", () => {
-  assert.equal(isActiveScanToken(2, 2), true);
-  assert.equal(isActiveScanToken(3, 2), false);
 });
 
 test("applyRealEyeHighlights creates only warning overlays and a real backend explanation", () => {
@@ -455,7 +404,9 @@ test("applyRealEyeHighlights creates only warning overlays and a real backend ex
   body.appendChild(paragraph);
   setGlobalDom(body);
 
-  applyRealEyeHighlights([{ item_id: "one", domMarkerId: "marker-one", overall_state: "warning", explanation: "Backend explanation text" }]);
+  applyRealEyeHighlights([
+    { item_id: "one", domMarkerId: "marker-one", overall_state: "warning", explanation: "Backend explanation text" },
+  ]);
 
   assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
   assert.equal(paragraph.style.outline, "3px solid #d76d22");
@@ -505,13 +456,14 @@ test("applying highlights repeatedly does not duplicate warning overlays", () =>
   applyRealEyeHighlights(payload);
 
   assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
-  assert.equal(body.querySelectorAll('[data-realeye-element-id]').length, 1);
+  assert.equal(body.querySelectorAll("[data-realeye-element-id]").length, 1);
 });
 
 test("extractSelectedTextBlocks returns only the active selected text", () => {
   const body = new FakeElement("body");
   const paragraph = new FakeElement("p");
-  paragraph.textContent = "This paragraph contains selected text and unrelated surrounding text. The selected text itself must be the payload.";
+  paragraph.textContent =
+    "This paragraph contains selected text and unrelated surrounding text. The selected text itself must be the payload.";
   body.appendChild(paragraph);
   setGlobalDom(body);
 

@@ -1,4 +1,3 @@
-
 """Combine detector findings into an overall RealEye result."""
 
 from .schemas import (
@@ -7,6 +6,8 @@ from .schemas import (
     SynthIDFinding,
 )
 
+# Results that count as a completed check. Invalid, unavailable, error, and not-applicable
+# results do not count on their own.
 C2PA_COMPLETED = {
     "verified_ai_assertion",
     "verified_no_ai_assertion",
@@ -20,6 +21,7 @@ SYNTHID_COMPLETED = {
 
 
 def percent(value: float) -> str:
+    """Format 0.8118 as "81%"."""
     return f"{round(value * 100)}%"
 
 
@@ -28,12 +30,18 @@ def evaluate(
     c2pa: C2PAFinding,
     synthid: SynthIDFinding,
 ):
-    """Return state, conflict, evidence, and explanation."""
+    """Return (overall_state, conflict, warning_evidence, explanation) for one item.
 
-    classifier_done = (
-        classifier.status == "completed"
-        and classifier.estimate is not None
-    )
+    Precedence (SRS 5.1.1, 5.3.3.49-5.3.3.58):
+      warning            any trigger: estimate >= its threshold, a verified C2PA AI assertion,
+                         or a detected SynthID watermark
+      inconclusive       otherwise, if at least one check completed
+      unable_to_analyze  otherwise
+    conflict is true when another method triggered but the classifier estimate was below its
+    threshold. It never changes the state (SRS 5.3.3.54).
+    """
+
+    classifier_done = classifier.status == "completed" and classifier.estimate is not None
 
     classifier_trigger = (
         classifier_done
@@ -53,9 +61,7 @@ def evaluate(
         evidence.append("synthid")
 
     completed = (
-        classifier_done
-        or c2pa.status in C2PA_COMPLETED
-        or synthid.status in SYNTHID_COMPLETED
+        classifier_done or c2pa.status in C2PA_COMPLETED or synthid.status in SYNTHID_COMPLETED
     )
 
     if evidence:
@@ -65,11 +71,7 @@ def evaluate(
     else:
         state = "unable_to_analyze"
 
-    conflict = (
-        bool(evidence)
-        and classifier_done
-        and not classifier_trigger
-    )
+    conflict = bool(evidence) and classifier_done and not classifier_trigger
 
     explanation = explain(
         state,
@@ -89,53 +91,29 @@ def explain(
     synthid: SynthIDFinding,
     evidence: list[str],
 ) -> str:
-
+    """Build the plain-language explanation shown to users (SRS 5.3.3.56)."""
     parts = []
 
     if classifier.reason == "not_available":
         # Image item: the text classifier does not apply.
         if c2pa.status == "missing_credential":
-            parts.append(
-                "No C2PA Content Credentials were found "
-                "in this image."
-            )
+            parts.append("No C2PA Content Credentials were found in this image.")
         elif c2pa.status == "invalid_credential":
-            parts.append(
-                "The image contains C2PA credentials "
-                "that failed validation."
-            )
+            parts.append("The image contains C2PA credentials that failed validation.")
         elif c2pa.status == "unavailable":
-            parts.append(
-                "C2PA inspection could not establish "
-                "trusted provenance for this image."
-            )
+            parts.append("C2PA inspection could not establish trusted provenance for this image.")
         elif c2pa.status == "error":
-            parts.append(
-                "C2PA inspection encountered an error."
-            )
+            parts.append("C2PA inspection encountered an error.")
 
         if synthid.status == "unavailable":
-            parts.append(
-                "SynthID detection is not currently available."
-            )
+            parts.append("SynthID detection is not currently available.")
         elif synthid.status == "error":
-            parts.append(
-                "SynthID detection encountered an error."
-            )
+            parts.append("SynthID detection encountered an error.")
         elif synthid.status == "not_detected":
-            parts.append(
-                "No SynthID watermark was detected."
-            )
+            parts.append("No SynthID watermark was detected.")
 
-    elif (
-        classifier.status == "completed"
-        and classifier.estimate is not None
-    ):
-        side = (
-            "at or above"
-            if "classifier" in evidence
-            else "below"
-        )
+    elif classifier.status == "completed" and classifier.estimate is not None:
+        side = "at or above" if "classifier" in evidence else "below"
 
         parts.append(
             f"The model estimate "
@@ -147,8 +125,7 @@ def explain(
         if (
             classifier.analyzed_chars
             and classifier.total_chars
-            and classifier.analyzed_chars
-            < classifier.total_chars
+            and classifier.analyzed_chars < classifier.total_chars
         ):
             parts.append(
                 f"This estimate is based on the first "
@@ -165,26 +142,15 @@ def explain(
         )
 
     elif classifier.reason == "language":
-        parts.append(
-            "Not analyzed: the text does not "
-            "appear to be English."
-        )
+        parts.append("Not analyzed: the text does not appear to be English.")
 
     else:
-        parts.append(
-            "Not analyzed: the text model is "
-            "not available on the server right now."
-        )
+        parts.append("Not analyzed: the text model is not available on the server right now.")
 
     if "c2pa" in evidence:
-        parts.append(
-            "Verified content credentials indicate "
-            "AI-generated content."
-        )
+        parts.append("Verified content credentials indicate AI-generated content.")
 
     if "synthid" in evidence:
-        parts.append(
-            "A SynthID watermark was detected."
-        )
+        parts.append("A SynthID watermark was detected.")
 
     return " ".join(parts)

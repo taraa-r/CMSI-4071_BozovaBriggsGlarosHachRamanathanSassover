@@ -13,11 +13,15 @@ const request = {
 
 test("analyze accepts a successful backend response", async () => {
   const previousFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({
-    scan_id: request.scan_id,
-    rule_version: "rule-1.0",
-    results: [{ item_id: request.items[0].item_id, overall_state: "inconclusive" }],
-  }), { status: 200, headers: { "Content-Type": "application/json" } });
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        scan_id: request.scan_id,
+        rule_version: "rule-1.0",
+        results: [{ item_id: request.items[0].item_id, overall_state: "inconclusive" }],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
 
   try {
     const response = await analyze(request);
@@ -29,9 +33,13 @@ test("analyze accepts a successful backend response", async () => {
 
 test("analyze treats a contract HTTP error as ApiError without exposing diagnostic text", async () => {
   const previousFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({
-    error: { code: "invalid_request", message: "Lazy-loaded images should have explicit dimensions\n23 elements" },
-  }), { status: 422, headers: { "Content-Type": "application/json" } });
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: { code: "invalid_request", message: "Lazy-loaded images should have explicit dimensions\n23 elements" },
+      }),
+      { status: 422, headers: { "Content-Type": "application/json" } },
+    );
 
   try {
     await assert.rejects(
@@ -44,7 +52,9 @@ test("analyze treats a contract HTTP error as ApiError without exposing diagnost
 });
 
 test("friendlyApiError hides raw webpage diagnostics for HTTP failures", () => {
-  const message = friendlyApiError(new ApiError(422, "invalid_request", "Lazy-loaded images should have explicit dimensions"));
+  const message = friendlyApiError(
+    new ApiError(422, "invalid_request", "Lazy-loaded images should have explicit dimensions"),
+  );
   assert.equal(message, "The server could not accept this analysis request.");
 });
 

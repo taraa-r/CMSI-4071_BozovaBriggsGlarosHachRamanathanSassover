@@ -21,7 +21,7 @@ MIN_SOURCE_SIDE = 400
 
 SETTINGS = {
     "crop_fraction": (0.8, 1.0),  # random square crop, as a share of the shorter side
-    "size": (224, 320),           # output side in pixels; CLIP and EfficientNet read 224 px
+    "size": (224, 320),  # output side in pixels; CLIP and EfficientNet read 224 px
     "jpeg_quality": (70, 95),
     "fixed": {"crop_fraction": 1.0, "size": 288, "jpeg_quality": 90},  # no rng: centered
 }

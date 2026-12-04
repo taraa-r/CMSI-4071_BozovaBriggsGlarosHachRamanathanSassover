@@ -63,7 +63,9 @@ MATCHED_SPLITS = ("train",)  # validation keeps every image (see the docstring)
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
-    parser.add_argument("--rescore", action="store_true", help="run CLIP again even if styles.parquet has scores")
+    parser.add_argument(
+        "--rescore", action="store_true", help="run CLIP again even if styles.parquet has scores"
+    )
     return parser.parse_args()
 
 
@@ -74,7 +76,10 @@ def style_scores(images: list[bytes], model, processor, device) -> pd.DataFrame:
         text_features = text_features / text_features.norm(dim=-1, keepdim=True)
         scores = []
         for start in range(0, len(images), BATCH):
-            batch = [Image.open(io.BytesIO(data)).convert("RGB") for data in images[start:start + BATCH]]
+            batch = [
+                Image.open(io.BytesIO(data)).convert("RGB")
+                for data in images[start : start + BATCH]
+            ]
             pixels = processor(images=batch, return_tensors="pt").to(device)
             features = model.get_image_features(**pixels)
             features = features / features.norm(dim=-1, keepdim=True)
@@ -116,21 +121,28 @@ def scored_split(split: str, args, saved: pd.DataFrame | None, clip: list) -> pd
     if not files:
         print(f"No {split} files in {args.data_dir}; run prepare_data.py first.")
         return None
-    df = pd.concat(pd.read_parquet(f, columns=["row_id", "label", "model", "type", "image_sha256"])
-                   for f in files).reset_index(drop=True)
+    df = pd.concat(
+        pd.read_parquet(f, columns=["row_id", "label", "model", "type", "image_sha256"])
+        for f in files
+    ).reset_index(drop=True)
     print(f"\n=== {split}: {len(df):,} images ===")
     score_cols = [f"p_{name}" for name in STYLES]
     if saved is not None:
         old = saved[saved["split"] == split].drop_duplicates("row_id").set_index("row_id")
         if set(df["row_id"]) <= set(old.index):
-            print("  Reusing the CLIP style scores in styles.parquet (--rescore to run CLIP again).")
+            print(
+                "  Reusing the CLIP style scores in styles.parquet (--rescore to run CLIP again)."
+            )
             return df.join(old[score_cols], on="row_id")
         print("  styles.parquet doesn't cover these images (the data was rebuilt); running CLIP.")
     if not clip:
         device = "cuda" if torch.cuda.is_available() else "cpu"
         print(f"  Loading CLIP on {device}...")
-        clip += [CLIPModel.from_pretrained(CLIP_MODEL, revision=CLIP_REVISION).to(device).eval(),
-                 CLIPProcessor.from_pretrained(CLIP_MODEL, revision=CLIP_REVISION), device]
+        clip += [
+            CLIPModel.from_pretrained(CLIP_MODEL, revision=CLIP_REVISION).to(device).eval(),
+            CLIPProcessor.from_pretrained(CLIP_MODEL, revision=CLIP_REVISION),
+            device,
+        ]
     images = pd.concat(pd.read_parquet(f, columns=["image"]) for f in files)["image"].tolist()
     return pd.concat([df, style_scores(images, *clip)], axis=1)
 
@@ -150,7 +162,9 @@ def main():
         if df is None:
             continue
         df["style"] = df[[f"p_{name}" for name in STYLES]].idxmax(axis=1).str.removeprefix("p_")
-        df["is_illustration"] = (df["style"] == "illustration") & (df["p_illustration"] >= MIN_ILLUSTRATION_SCORE)
+        df["is_illustration"] = (df["style"] == "illustration") & (
+            df["p_illustration"] >= MIN_ILLUSTRATION_SCORE
+        )
         df["style_group"] = style_group(df)
         df["split"] = split
         print("Style groups (count and share within real / AI):\n" + style_table(df))
@@ -159,15 +173,22 @@ def main():
             print("After matching:\n" + style_table(df[df["keep"]]))
         else:
             df["keep"] = True
-            print("Not matched: all images kept, so validation looks like the test set (results are reported by style).")
+            print(
+                "Not matched: all images kept, so validation looks like the test set (results are reported by style)."
+            )
 
         kept = df[df["keep"]]
-        print(f"Kept {(kept.label == 0).sum():,} real + {(kept.label == 1).sum():,} AI "
-              f"(dropped {(~df['keep']).sum():,} of {len(df):,}, {(~df['keep']).mean():.0%})")
+        print(
+            f"Kept {(kept.label == 0).sum():,} real + {(kept.label == 1).sum():,} AI "
+            f"(dropped {(~df['keep']).sum():,} of {len(df):,}, {(~df['keep']).mean():.0%})"
+        )
         manifest_note[split] = {
-            "groups_before": {f"{g} {'real' if l == 0 else 'ai'}": int(n)
-                              for (g, l), n in df.groupby(["style_group", "label"]).size().items()},
-            "kept_real": int((kept.label == 0).sum()), "kept_ai": int((kept.label == 1).sum()),
+            "groups_before": {
+                f"{g} {'real' if label == 0 else 'ai'}": int(n)
+                for (g, label), n in df.groupby(["style_group", "label"]).size().items()
+            },
+            "kept_real": int((kept.label == 0).sum()),
+            "kept_ai": int((kept.label == 1).sum()),
         }
         results.append(df)
 
@@ -177,8 +198,13 @@ def main():
     manifest_path = args.data_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     manifest.pop("style_cap", None)  # the Nov 11 illustration-only cap, replaced by matching
-    manifest["style_matching"] = {"clip_model": CLIP_MODEL, "clip_revision": CLIP_REVISION, "styles": STYLES,
-                                  "clear_photo_score": CLEAR_PHOTO_SCORE, **manifest_note}
+    manifest["style_matching"] = {
+        "clip_model": CLIP_MODEL,
+        "clip_revision": CLIP_REVISION,
+        "styles": STYLES,
+        "clear_photo_score": CLEAR_PHOTO_SCORE,
+        **manifest_note,
+    }
     manifest_path.write_text(json.dumps(manifest, indent=2))
     print(f"\nSaved {styles_path}. Next: extract_features.py (features for the kept images).")
 

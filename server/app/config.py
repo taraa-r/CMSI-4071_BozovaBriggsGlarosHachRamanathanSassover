@@ -6,10 +6,12 @@ from pathlib import Path
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
 # Folder with the released text model and its calibration.json (see README: "Get the model").
-TEXT_MODEL_DIR = Path(os.environ.get(
-    "REALEYE_TEXT_MODEL_DIR",
-    SERVER_DIR / "models" / "distilroberta-base-20261030-0247",
-))
+TEXT_MODEL_DIR = Path(
+    os.environ.get(
+        "REALEYE_TEXT_MODEL_DIR",
+        SERVER_DIR / "models" / "distilroberta-base-20261030-0247",
+    )
+)
 
 # Version of the warning rule in warning_rule.py. Change it whenever the rule or thresholds change.
 RULE_VERSION = "rule-1.0"

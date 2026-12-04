@@ -28,9 +28,8 @@ from pathlib import Path
 import pandas as pd
 import pyarrow.parquet as pq
 from huggingface_hub import HfFileSystem
-from PIL import Image
-
 from openfake import LABELS, describe_image, read_labels, split_files
+from PIL import Image
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "data" / "image"
 
@@ -54,8 +53,14 @@ def sample_images(fs: HfFileSystem, path: str, chunks: int, rng: random.Random) 
         for group in rng.sample(range(parquet.num_row_groups), min(chunks, parquet.num_row_groups)):
             table = parquet.read_row_group(group, columns=["image", "label", "model", "type"])
             for record in table.to_pylist():
-                rows.append({"label": LABELS[record["label"]], "model": record["model"],
-                             "type": record["type"], **describe_image(record["image"]["bytes"])})
+                rows.append(
+                    {
+                        "label": LABELS[record["label"]],
+                        "model": record["model"],
+                        "type": record["type"],
+                        **describe_image(record["image"]["bytes"]),
+                    }
+                )
     return rows
 
 
@@ -71,7 +76,9 @@ def main():
     print(f"OpenFake core/{args.split}: {len(files)} files")
 
     # 1. Labels and generators
-    label_files = files if args.label_files is None else rng.sample(files, min(args.label_files, len(files)))
+    label_files = (
+        files if args.label_files is None else rng.sample(files, min(args.label_files, len(files)))
+    )
     print(f"\nReading labels from {len(label_files)} file(s)...")
     with ThreadPoolExecutor(max_workers=8) as pool:
         meta = pd.concat(pool.map(lambda p: read_labels(fs, p), label_files), ignore_index=True)
@@ -92,24 +99,36 @@ def main():
 
     # 2. Shortcut check on a sample of images
     image_files = rng.sample(files, min(args.image_files, len(files)))
-    print(f"\nDownloading {args.chunks_per_file} chunk(s) of images from each of {len(image_files)} file(s) "
-          f"(~{90 * args.chunks_per_file * len(image_files)} MB)...")
+    print(
+        f"\nDownloading {args.chunks_per_file} chunk(s) of images from each of {len(image_files)} file(s) "
+        f"(~{90 * args.chunks_per_file * len(image_files)} MB)..."
+    )
     with ThreadPoolExecutor(max_workers=4) as pool:
-        sampled = pool.map(lambda p: sample_images(fs, p, args.chunks_per_file, random.Random(f"{args.seed}{p}")),
-                           image_files)
+        sampled = pool.map(
+            lambda p: sample_images(fs, p, args.chunks_per_file, random.Random(f"{args.seed}{p}")),
+            image_files,
+        )
         images = pd.DataFrame([row for rows in sampled for row in rows])
     for col in ("has_exif", "within_srs_limits"):  # unreadable images count as False
         images[col] = images[col].fillna(False).astype(bool)
 
-    print(f"\n=== 2. Shortcut check: {len(images):,} sampled images "
-          f"(real {(images.label == 0).sum():,} | AI {(images.label == 1).sum():,}) ===")
+    print(
+        f"\n=== 2. Shortcut check: {len(images):,} sampled images "
+        f"(real {(images.label == 0).sum():,} | AI {(images.label == 1).sum():,}) ==="
+    )
     print("\nFile format (share within each group):")
-    formats = pd.crosstab(images["format"], images["label"].map({0: "real", 1: "AI"}), normalize="columns")
+    formats = pd.crosstab(
+        images["format"], images["label"].map({0: "real", 1: "AI"}), normalize="columns"
+    )
     print((formats * 100).round(0).astype(int).astype(str).add("%").to_string())
 
     print(f"\n{'':<28}{'real':>12}{'AI':>12}")
-    for name, col in [("Median width (px)", "width"), ("Median height (px)", "height"),
-                      ("Median megapixels", "megapixels"), ("Median file size (KB)", "bytes")]:
+    for name, col in [
+        ("Median width (px)", "width"),
+        ("Median height (px)", "height"),
+        ("Median megapixels", "megapixels"),
+        ("Median file size (KB)", "bytes"),
+    ]:
         r, a = images[images.label == 0][col].median(), images[images.label == 1][col].median()
         if col == "bytes":
             r, a = r / 1024, a / 1024
@@ -117,12 +136,22 @@ def main():
     jpeg = images[images["format"] == "JPEG"]
     for label, word in [(0, "real"), (1, "AI")]:
         q = jpeg[jpeg.label == label]["jpeg_quality"]
-        print(f"JPEG quality, {word:<5} (n={len(q):>4}): "
-              + (f"median {q.median():.0f}, middle half {q.quantile(0.25):.0f}-{q.quantile(0.75):.0f}" if len(q) else "-"))
-    print(f"{'Has camera data (EXIF)':<28}{pct(images[images.label == 0]['has_exif']):>12}"
-          f"{pct(images[images.label == 1]['has_exif']):>12}")
-    print(f"{'Within SRS image limits':<28}{pct(images[images.label == 0]['within_srs_limits']):>12}"
-          f"{pct(images[images.label == 1]['within_srs_limits']):>12}")
+        print(
+            f"JPEG quality, {word:<5} (n={len(q):>4}): "
+            + (
+                f"median {q.median():.0f}, middle half {q.quantile(0.25):.0f}-{q.quantile(0.75):.0f}"
+                if len(q)
+                else "-"
+            )
+        )
+    print(
+        f"{'Has camera data (EXIF)':<28}{pct(images[images.label == 0]['has_exif']):>12}"
+        f"{pct(images[images.label == 1]['has_exif']):>12}"
+    )
+    print(
+        f"{'Within SRS image limits':<28}{pct(images[images.label == 0]['within_srs_limits']):>12}"
+        f"{pct(images[images.label == 1]['within_srs_limits']):>12}"
+    )
     print("\nAny big real-vs-AI gap above is a shortcut to remove in data prep.")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)

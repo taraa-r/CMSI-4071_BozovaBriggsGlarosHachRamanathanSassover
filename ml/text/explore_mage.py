@@ -8,7 +8,6 @@ The first run downloads MAGE from Hugging Face (a few hundred MB) and caches it.
 """
 
 import pandas as pd
-
 from mage import MAX_CHARS, MIN_CHARS, SPLITS, clean, load_raw
 
 
@@ -28,8 +27,10 @@ def describe(name: str, df: pd.DataFrame) -> pd.DataFrame:
     human, ai = counts.get(0, 0), counts.get(1, 0)
     print(f"  human (0):              {human:>8,}  ({human / len(kept):.0%})")
     print(f"  AI (1):                 {ai:>8,}  ({ai / len(kept):.0%})")
-    print(f"Median length (chars):    human {kept[kept.label == 0].chars.median():,.0f}"
-          f" | AI {kept[kept.label == 1].chars.median():,.0f}")
+    print(
+        f"Median length (chars):    human {kept[kept.label == 0].chars.median():,.0f}"
+        f" | AI {kept[kept.label == 1].chars.median():,.0f}"
+    )
     return kept
 
 

@@ -1,4 +1,3 @@
-
 """Request and response shapes for POST /analyze. See docs/api-contract.md."""
 
 from datetime import datetime
@@ -12,7 +11,10 @@ MAX_ITEMS_PER_REQUEST = 10  # SRS 5.3.3.69
 
 # ---------- Request ----------
 
+
 class AnalyzeItem(BaseModel):
+    """One piece of page content to analyze: a text block or an image (SRS 5.3.3.2)."""
+
     item_id: UUID
     type: Literal["text", "image"]
     text: str | None = None
@@ -22,33 +24,28 @@ class AnalyzeItem(BaseModel):
 
     @model_validator(mode="after")
     def validate_item_content(self):
+        """Require text on text items, and image_base64 and mime_type on image items."""
         if self.type == "text":
             if self.text is None or not self.text.strip():
-                raise ValueError(
-                    "Text items must include non-empty text."
-                )
+                raise ValueError("Text items must include non-empty text.")
 
         elif self.type == "image":
             if not self.image_base64 or not self.image_base64.strip():
-                raise ValueError(
-                    "Image items must include image_base64."
-                )
+                raise ValueError("Image items must include image_base64.")
 
             if self.mime_type is None:
-                raise ValueError(
-                    "Image items must include mime_type."
-                )
+                raise ValueError("Image items must include mime_type.")
 
         return self
 
 
 class AnalyzeRequest(BaseModel):
+    """Body of POST /analyze: one batch of up to 10 items from one scan."""
+
     scan_id: UUID
     page_url: str
     scan_time: datetime
-    items: list[AnalyzeItem] = Field(
-        max_length=MAX_ITEMS_PER_REQUEST
-    )
+    items: list[AnalyzeItem] = Field(max_length=MAX_ITEMS_PER_REQUEST)
 
 
 # ---------- Response ----------
@@ -61,6 +58,8 @@ OverallState = Literal[
 
 
 class ClassifierFinding(BaseModel):
+    """What the model said about an item, or why it gave no estimate ("reason")."""
+
     status: Literal["completed", "unsupported", "error"]
     estimate: float | None = None
     estimate_kind: Literal["model_estimate"] = "model_estimate"
@@ -68,17 +67,22 @@ class ClassifierFinding(BaseModel):
     threshold: float | None = None
     model_version: str | None = None
 
-    reason: Literal[
-        "length",
-        "language",
-        "not_available",
-    ] | None = None
+    reason: (
+        Literal[
+            "length",
+            "language",
+            "not_available",
+        ]
+        | None
+    ) = None
 
     analyzed_chars: int | None = None
     total_chars: int | None = None
 
 
 class C2PAFinding(BaseModel):
+    """Result of checking an image's C2PA Content Credentials ("not_applicable" for text)."""
+
     status: Literal[
         "verified_ai_assertion",
         "verified_no_ai_assertion",
@@ -91,6 +95,8 @@ class C2PAFinding(BaseModel):
 
 
 class SynthIDFinding(BaseModel):
+    """Result of checking for a SynthID watermark ("unavailable" until a detector is connected)."""
+
     status: Literal[
         "detected",
         "not_detected",
@@ -101,13 +107,13 @@ class SynthIDFinding(BaseModel):
 
 
 class ItemResult(BaseModel):
+    """Everything the extension shows for one item: the overall state and each check's finding."""
+
     item_id: UUID
     type: Literal["text", "image"]
     overall_state: OverallState
     conflict: bool
-    warning_evidence: list[
-        Literal["classifier", "c2pa", "synthid"]
-    ]
+    warning_evidence: list[Literal["classifier", "c2pa", "synthid"]]
     classifier: ClassifierFinding
     c2pa: C2PAFinding
     synthid: SynthIDFinding
@@ -116,6 +122,8 @@ class ItemResult(BaseModel):
 
 
 class AnalyzeResponse(BaseModel):
+    """Response to POST /analyze: one result per submitted item, in the same order."""
+
     scan_id: UUID
     rule_version: str
     results: list[ItemResult]

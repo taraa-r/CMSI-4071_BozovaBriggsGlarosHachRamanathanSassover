@@ -1,6 +1,15 @@
-// Runs INSIDE the webpage (injected with chrome.scripting.executeScript),
-// so it must be self-contained: no imports, no outside variables.
-// Text-only for now; images come later.
+// Functions that run INSIDE the webpage, not in the popup.
+//
+// The popup passes each exported function to chrome.scripting.executeScript, which copies only that
+// function's source code into the page. So each one must be self-contained: no imports and no calls
+// to other functions in this file. That is why some helpers (normalizeText, isHiddenElement, ...)
+// are written out again inside each function that needs them.
+//
+// Screen Scan uses extractVisibleTextBlocks and Selected Content uses extractSelectedTextBlocks.
+// applyRealEyeHighlights and clearRealEyeHighlights draw and remove the "Possible AI" outlines.
+// Text only for now; images are not extracted yet.
+
+/** One piece of page text found by a scan. `id` is also set on the element as data-realeye-element-id. */
 export interface ExtractedTextBlock {
   id: string;
   text: string;
@@ -10,46 +19,16 @@ export interface ExtractedTextBlock {
   skipExplanation?: string;
 }
 
-export interface VisibleTextExtractionDiagnostics {
-  noCandidates: number;
-  viewportExcluded: number;
-  chromeExcluded: number;
-  lengthExcluded: number;
-  deduplicated: number;
-  accepted: number;
-}
-
-export interface SortableClassificationResult {
-  item_id: string;
-  overall_state: "warning" | "inconclusive" | "unable_to_analyze";
-}
-
-export interface SkippedDisplayItem {
-  item_id: string;
-  domMarkerId: string;
-  text: string;
-  explanation: string;
-}
-
-export function sortRealEyeItems<T extends SortableClassificationResult>(
-  classified: T[],
-  skipped: SkippedDisplayItem[],
-): Array<{ kind: "classified"; result: T } | { kind: "skipped"; item: SkippedDisplayItem }> {
-  const warning = classified.filter((result) => result.overall_state === "warning");
-  const human = classified.filter((result) => result.overall_state === "inconclusive");
-  const unable = classified.filter((result) => result.overall_state === "unable_to_analyze");
-
-  return [
-    ...warning.map((result) => ({ kind: "classified" as const, result })),
-    ...human.map((result) => ({ kind: "classified" as const, result })),
-    ...unable.map((result) => ({ kind: "classified" as const, result })),
-    ...skipped.map((item) => ({ kind: "skipped" as const, item })),
-  ];
-}
-
+/**
+ * Selected Content scan: return the text the user has selected as one block.
+ * The block is marked skipped if it is under 200 or over 5,000 characters (it is not sent to the server).
+ */
 export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   const normalizeText = (value: string): string =>
-    value.replace(/\s+/g, " ").replace(/\u00a0/g, " ").trim();
+    value
+      .replace(/\s+/g, " ")
+      .replace(/\u00a0/g, " ")
+      .trim();
 
   const selection = window.getSelection ? window.getSelection() : null;
   const text = normalizeText(selection?.toString() ?? "");
@@ -58,9 +37,7 @@ export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   let target: Element | null = null;
   const anchorNode = selection?.anchorNode ?? null;
   if (anchorNode) {
-    const anchorElement = anchorNode instanceof HTMLElement
-      ? anchorNode
-      : anchorNode.parentElement;
+    const anchorElement = anchorNode instanceof HTMLElement ? anchorNode : anchorNode.parentElement;
     target = anchorElement?.closest("p, li, blockquote, figcaption, article, main, section, div") ?? anchorElement;
   }
 
@@ -73,9 +50,7 @@ export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   const block: ExtractedTextBlock = {
     id,
     text,
-    selector: target.id
-      ? `#${CSS.escape ? CSS.escape(target.id) : target.id}`
-      : target.tagName.toLowerCase(),
+    selector: target.id ? `#${CSS.escape ? CSS.escape(target.id) : target.id}` : target.tagName.toLowerCase(),
   };
 
   if (text.length < 200) {
@@ -91,9 +66,12 @@ export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   return [block];
 }
 
+/** Remove every RealEye outline, label and explanation box from the page. */
 export function clearRealEyeHighlights(): void {
-  document.querySelectorAll('[data-realeye-overlay="true"], [data-realeye-explanation="true"]').forEach((node) => node.remove());
-  document.querySelectorAll('[data-realeye-element-id]').forEach((node) => {
+  document
+    .querySelectorAll('[data-realeye-overlay="true"], [data-realeye-explanation="true"]')
+    .forEach((node) => node.remove());
+  document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
     if (!(node instanceof HTMLElement)) return;
     const originalOutline = node.getAttribute("data-realeye-original-outline") ?? "";
     const originalBoxShadow = node.getAttribute("data-realeye-original-box-shadow") ?? "";
@@ -102,6 +80,7 @@ export function clearRealEyeHighlights(): void {
   });
 }
 
+/** Outline each "warning" item on the page and add its Possible AI label, Open Explanation and Dismiss buttons. */
 export function applyRealEyeHighlights(
   highlights: Array<{
     domMarkerId?: string;
@@ -111,9 +90,12 @@ export function applyRealEyeHighlights(
     explanation?: string;
   }>,
 ): void {
+  // Same as clearRealEyeHighlights, repeated because this function can't call it (see top of file).
   const clearLocalHighlights = (): void => {
-    document.querySelectorAll('[data-realeye-overlay="true"], [data-realeye-explanation="true"]').forEach((node) => node.remove());
-    document.querySelectorAll('[data-realeye-element-id]').forEach((node) => {
+    document
+      .querySelectorAll('[data-realeye-overlay="true"], [data-realeye-explanation="true"]')
+      .forEach((node) => node.remove());
+    document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
       if (!(node instanceof HTMLElement)) return;
       const originalOutline = node.getAttribute("data-realeye-original-outline") ?? "";
       const originalBoxShadow = node.getAttribute("data-realeye-original-box-shadow") ?? "";
@@ -123,9 +105,9 @@ export function applyRealEyeHighlights(
   };
 
   clearLocalHighlights();
-  const matches: Array<{ node: Element; highlight: typeof highlights[number] }> = [];
+  const matches: Array<{ node: Element; highlight: (typeof highlights)[number] }> = [];
 
-  document.querySelectorAll('[data-realeye-element-id]').forEach((node) => {
+  document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
     const markerId = node.getAttribute("data-realeye-element-id");
     if (!markerId) return;
 
@@ -221,9 +203,10 @@ export function applyRealEyeHighlights(
       heading.style.fontWeight = "700";
       heading.style.marginBottom = "6px";
       const body = document.createElement("div");
-      body.textContent = typeof highlight.explanation === "string" && highlight.explanation.trim()
-        ? highlight.explanation
-        : "No explanation was provided by the analysis service.";
+      body.textContent =
+        typeof highlight.explanation === "string" && highlight.explanation.trim()
+          ? highlight.explanation
+          : "No explanation was provided by the analysis service.";
       explanation.appendChild(heading);
       explanation.appendChild(body);
       const dismissBox = document.createElement("button");
@@ -272,295 +255,18 @@ export function applyRealEyeHighlights(
   });
 }
 
-function buildSelector(element: Element): string {
-  if (element.id) return `#${CSS.escape ? CSS.escape(element.id) : element.id}`;
-
-  const tag = element.tagName.toLowerCase();
-  const className = element.getAttribute("class");
-  if (className && className.trim()) {
-    const classes = className.split(/\s+/).filter(Boolean).slice(0, 3).map((value) => `.${value}`).join("");
-    return `${tag}${classes}`;
-  }
-
-  return tag;
-}
-
-function rectsIntersectViewport(rects: ArrayLike<DOMRect>): boolean {
-  if (!rects || typeof rects.length !== "number") return false;
-
-  for (let index = 0; index < rects.length; index += 1) {
-    const rect = rects[index];
-    if (!rect) continue;
-
-    const visible =
-      rect.width > 0 &&
-      rect.height > 0 &&
-      rect.bottom > 0 &&
-      rect.top < window.innerHeight &&
-      rect.right > 0 &&
-      rect.left < window.innerWidth;
-
-    if (visible) return true;
-  }
-
-  return false;
-}
-
-function intersectsViewport(element: Element): boolean {
-  if (!(element instanceof HTMLElement)) return false;
-
-  if (element.getClientRects && rectsIntersectViewport(element.getClientRects())) {
-    return true;
-  }
-
-  const rect = element.getBoundingClientRect();
-  if (
-    rect &&
-    rect.width > 0 &&
-    rect.height > 0 &&
-    rect.bottom > 0 &&
-    rect.top < window.innerHeight &&
-    rect.right > 0 &&
-    rect.left < window.innerWidth
-  ) {
-    return true;
-  }
-
-  return Array.from(element.children).some((child) => intersectsViewport(child));
-}
-
-function isHiddenElement(element: Element): boolean {
-  let current: Element | null = element;
-
-  while (current) {
-    if (!(current instanceof HTMLElement)) {
-      current = current.parentElement;
-      continue;
-    }
-
-    const style = window.getComputedStyle(current);
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      style.opacity === "0" ||
-      style.clip === "rect(0, 0, 0, 0)" ||
-      style.fontSize === "0px" ||
-      current.getAttribute("aria-hidden") === "true"
-    ) {
-      return true;
-    }
-
-    current = current.parentElement;
-  }
-
-  return false;
-}
-
-export function getVisibleTextExtractionDiagnostics(): VisibleTextExtractionDiagnostics {
-  const normalizeText = (value: string): string =>
-    value.replace(/\s+/g, " ").replace(/\u00a0/g, " ").trim();
-
-  const rectsIntersectViewport = (rects: ArrayLike<DOMRect>): boolean => {
-    if (!rects || typeof rects.length !== "number") return false;
-
-    for (let index = 0; index < rects.length; index += 1) {
-      const rect = rects[index];
-      if (!rect) continue;
-
-      const visible =
-        rect.width > 0 &&
-        rect.height > 0 &&
-        rect.bottom > 0 &&
-        rect.top < window.innerHeight &&
-        rect.right > 0 &&
-        rect.left < window.innerWidth;
-
-      if (visible) return true;
-    }
-
-    return false;
-  };
-
-  const intersectsViewport = (element: Element): boolean => {
-    if (!(element instanceof HTMLElement)) return false;
-
-    if (element.getClientRects && rectsIntersectViewport(element.getClientRects())) {
-      return true;
-    }
-
-    const rect = element.getBoundingClientRect();
-    if (
-      rect &&
-      rect.width > 0 &&
-      rect.height > 0 &&
-      rect.bottom > 0 &&
-      rect.top < window.innerHeight &&
-      rect.right > 0 &&
-      rect.left < window.innerWidth
-    ) {
-      return true;
-    }
-
-    return Array.from(element.children).some((child) => intersectsViewport(child));
-  };
-
-  const isHiddenElement = (element: Element): boolean => {
-    let current: Element | null = element;
-
-    while (current) {
-      if (!(current instanceof HTMLElement)) {
-        current = current.parentElement;
-        continue;
-      }
-
-      const style = window.getComputedStyle(current);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        style.opacity === "0" ||
-        style.clip === "rect(0, 0, 0, 0)" ||
-        style.fontSize === "0px" ||
-        current.getAttribute("aria-hidden") === "true"
-      ) {
-        return true;
-      }
-
-      current = current.parentElement;
-    }
-
-    return false;
-  };
-
-  const hasExcludedAncestor = (element: Element): boolean => {
-    const excludedSelector = [
-      "nav",
-      "header",
-      "footer",
-      "aside",
-      "form",
-      "button",
-      "[role='navigation']",
-      "[role='banner']",
-      "[role='contentinfo']",
-      ".nav",
-      ".navbar",
-      ".menu",
-      ".sidebar",
-      ".breadcrumb",
-      ".footer",
-      ".header",
-      ".ads",
-      ".cookie",
-      ".share",
-      ".social",
-    ].join(", ");
-
-    return element.closest(excludedSelector) !== null;
-  };
-
-  const isCandidateElement = (element: Element): boolean => {
-    if (
-      element.matches(
-        "script, style, noscript, svg, iframe, textarea, input, select, option, img, picture, video, audio, canvas, object, embed",
-      )
-    ) {
-      return false;
-    }
-
-    return !hasExcludedAncestor(element) && !isHiddenElement(element);
-  };
-
-  const getCandidateRoots = (): Element[] => {
-    const preferredSelectors = [
-      "article",
-      "main",
-      "[role='main']",
-      ".article",
-      ".entry-content",
-      ".post-content",
-      ".content",
-      ".story",
-      "section",
-    ];
-
-    const preferred = Array.from(document.querySelectorAll(preferredSelectors.join(", ")));
-    if (preferred.length > 0) {
-      return preferred;
-    }
-
-    return document.body ? [document.body] : [];
-  };
-
-  const MIN_CHARS = 200;
-  const MAX_CHARS = 5000;
-
-  const diagnostics: VisibleTextExtractionDiagnostics = {
-    noCandidates: 0,
-    viewportExcluded: 0,
-    chromeExcluded: 0,
-    lengthExcluded: 0,
-    deduplicated: 0,
-    accepted: 0,
-  };
-
-  const candidateRoots = getCandidateRoots();
-  const selector = "p, li, blockquote, figcaption";
-  const candidates = candidateRoots.flatMap((root) => Array.from(root.querySelectorAll(selector)));
-  const fallback = Array.from(document.querySelectorAll("p, li, blockquote, figcaption")).filter(
-    (node) => !candidates.includes(node),
-  );
-
-  if (candidates.length === 0 && fallback.length === 0) {
-    diagnostics.noCandidates = 1;
-    return diagnostics;
-  }
-
-  const acceptedNodes: Element[] = [];
-  const allCandidates = [...candidates, ...fallback];
-
-  for (const candidate of allCandidates) {
-    if (
-      candidate.matches("script, style, noscript, svg, iframe, textarea, input, select, option, img, picture, video, audio, canvas, object, embed") ||
-      hasExcludedAncestor(candidate) ||
-      isHiddenElement(candidate)
-    ) {
-      diagnostics.chromeExcluded += 1;
-      continue;
-    }
-
-    if (!intersectsViewport(candidate)) {
-      diagnostics.viewportExcluded += 1;
-      continue;
-    }
-
-    const text = normalizeText(candidate.textContent ?? "");
-    if (text.length < MIN_CHARS || text.length > MAX_CHARS) {
-      diagnostics.lengthExcluded += 1;
-      continue;
-    }
-
-    const ancestorMatch = acceptedNodes.find((existing) => existing.contains(candidate));
-    if (ancestorMatch) {
-      diagnostics.deduplicated += 1;
-      continue;
-    }
-
-    const childMatchIndex = acceptedNodes.findIndex((existing) => candidate.contains(existing));
-    if (childMatchIndex >= 0) {
-      acceptedNodes.splice(childMatchIndex, 1);
-      diagnostics.deduplicated += 1;
-    }
-
-    acceptedNodes.push(candidate);
-    diagnostics.accepted += 1;
-  }
-
-  return diagnostics;
-}
-
+/**
+ * Screen Scan: return the text blocks (paragraphs, list items, quotes, captions) visible in the viewport.
+ * Navigation, headers, footers, ads and hidden text are left out, and nested blocks are counted once.
+ * Blocks under 200 or over 5,000 characters are returned marked skipped.
+ */
 export function extractVisibleTextBlocks(): ExtractedTextBlock[] {
+  // Helpers. Defined inside this function because it is injected into the page (see top of file).
   const normalizeText = (value: string): string =>
-    value.replace(/\s+/g, " ").replace(/\u00a0/g, " ").trim();
+    value
+      .replace(/\s+/g, " ")
+      .replace(/\u00a0/g, " ")
+      .trim();
 
   const buildSelector = (element: Element): string => {
     if (element.id) return `#${CSS.escape ? CSS.escape(element.id) : element.id}`;
@@ -568,7 +274,12 @@ export function extractVisibleTextBlocks(): ExtractedTextBlock[] {
     const tag = element.tagName.toLowerCase();
     const className = element.getAttribute("class");
     if (className && className.trim()) {
-      const classes = className.split(/\s+/).filter(Boolean).slice(0, 3).map((value) => `.${value}`).join("");
+      const classes = className
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 3)
+        .map((value) => `.${value}`)
+        .join("");
       return `${tag}${classes}`;
     }
 
@@ -694,74 +405,8 @@ export function extractVisibleTextBlocks(): ExtractedTextBlock[] {
     return document.body ? [document.body] : [];
   };
 
-  const getDiagnostics = (): VisibleTextExtractionDiagnostics => {
-    const diagnostics: VisibleTextExtractionDiagnostics = {
-      noCandidates: 0,
-      viewportExcluded: 0,
-      chromeExcluded: 0,
-      lengthExcluded: 0,
-      deduplicated: 0,
-      accepted: 0,
-    };
-
-    const candidateRoots = getCandidateRoots();
-    const selector = "p, li, blockquote, figcaption";
-    const candidates = candidateRoots.flatMap((root) => Array.from(root.querySelectorAll(selector)));
-    const fallback = Array.from(document.querySelectorAll("p, li, blockquote, figcaption")).filter(
-      (node) => !candidates.includes(node),
-    );
-
-    if (candidates.length === 0 && fallback.length === 0) {
-      diagnostics.noCandidates = 1;
-      return diagnostics;
-    }
-
-    const acceptedNodes: Element[] = [];
-    const allCandidates = [...candidates, ...fallback];
-
-    for (const candidate of allCandidates) {
-      if (
-        candidate.matches("script, style, noscript, svg, iframe, textarea, input, select, option, img, picture, video, audio, canvas, object, embed") ||
-        hasExcludedAncestor(candidate) ||
-        isHiddenElement(candidate)
-      ) {
-        diagnostics.chromeExcluded += 1;
-        continue;
-      }
-
-      if (!intersectsViewport(candidate)) {
-        diagnostics.viewportExcluded += 1;
-        continue;
-      }
-
-      const text = normalizeText(candidate.textContent ?? "");
-      if (text.length < 200 || text.length > 5000) {
-        diagnostics.lengthExcluded += 1;
-        continue;
-      }
-
-      const ancestorMatch = acceptedNodes.find((existing) => existing.contains(candidate));
-      if (ancestorMatch) {
-        diagnostics.deduplicated += 1;
-        continue;
-      }
-
-      const childMatchIndex = acceptedNodes.findIndex((existing) => candidate.contains(existing));
-      if (childMatchIndex >= 0) {
-        acceptedNodes.splice(childMatchIndex, 1);
-        diagnostics.deduplicated += 1;
-      }
-
-      acceptedNodes.push(candidate);
-      diagnostics.accepted += 1;
-    }
-
-    return diagnostics;
-  };
-
   const MIN_CHARS = 200;
   const MAX_CHARS = 5000;
-  const MAX_BLOCKS = 10;
 
   const candidateRoots = getCandidateRoots();
   const selector = "p, li, blockquote, figcaption";
@@ -770,14 +415,21 @@ export function extractVisibleTextBlocks(): ExtractedTextBlock[] {
     (node) => !candidates.includes(node),
   );
 
-  document.querySelectorAll('[data-realeye-element-id]').forEach((node) => {
+  document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
     node.removeAttribute("data-realeye-element-id");
   });
 
   const blocks: ExtractedTextBlock[] = [];
 
   for (const candidate of [...candidates, ...fallback]) {
-    if (candidate.matches("script, style, noscript, svg, iframe, textarea, input, select, option, img, picture, video, audio, canvas, object, embed") || hasExcludedAncestor(candidate) || isHiddenElement(candidate)) continue;
+    if (
+      candidate.matches(
+        "script, style, noscript, svg, iframe, textarea, input, select, option, img, picture, video, audio, canvas, object, embed",
+      ) ||
+      hasExcludedAncestor(candidate) ||
+      isHiddenElement(candidate)
+    )
+      continue;
     if (!intersectsViewport(candidate)) continue;
 
     const text = normalizeText(candidate.textContent ?? "");
@@ -823,163 +475,5 @@ export function extractVisibleTextBlocks(): ExtractedTextBlock[] {
     });
   }
 
-  const diagnostics = getDiagnostics();
-  if ((globalThis as typeof globalThis & { __REAL_EYE_DEBUG__?: boolean }).__REAL_EYE_DEBUG__ === true) {
-    console.debug("[RealEye viewport diagnostics]", diagnostics);
-  }
-
   return blocks;
-}
-
-export function extractTextBlocks(): ExtractedTextBlock[] {
-  const normalizeText = (value: string): string =>
-    value.replace(/\s+/g, " ").replace(/\u00a0/g, " ").trim();
-
-  const hasExcludedAncestor = (element: Element): boolean => {
-    const excludedSelector = [
-      "nav",
-      "header",
-      "footer",
-      "aside",
-      "form",
-      "button",
-      "[role='navigation']",
-      "[role='banner']",
-      "[role='contentinfo']",
-      ".nav",
-      ".navbar",
-      ".menu",
-      ".sidebar",
-      ".breadcrumb",
-      ".footer",
-      ".header",
-      ".ads",
-      ".cookie",
-      ".share",
-      ".social",
-    ].join(", ");
-
-    return element.closest(excludedSelector) !== null;
-  };
-
-  const isHiddenElement = (element: Element): boolean => {
-    let current: Element | null = element;
-    while (current) {
-      if (!(current instanceof HTMLElement)) {
-        current = current.parentElement;
-        continue;
-      }
-      const style = window.getComputedStyle(current);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        style.opacity === "0" ||
-        style.clip === "rect(0, 0, 0, 0)" ||
-        style.fontSize === "0px" ||
-        current.getAttribute("aria-hidden") === "true"
-      ) return true;
-      current = current.parentElement;
-    }
-    return false;
-  };
-
-  const isCandidateElement = (element: Element): boolean => {
-    if (
-      element.matches(
-        "script, style, noscript, svg, iframe, textarea, input, select, option, img, picture, video, audio, canvas, object, embed",
-      )
-    ) return false;
-
-    return !hasExcludedAncestor(element) && !isHiddenElement(element);
-  };
-
-  const getCandidateRoots = (): Element[] => {
-    const preferredSelectors = [
-      "article", "main", "[role='main']", ".article", ".entry-content",
-      ".post-content", ".content", ".story", "section",
-    ];
-    const preferred = Array.from(document.querySelectorAll(preferredSelectors.join(", ")));
-    return preferred.length > 0 ? preferred : (document.body ? [document.body] : []);
-  };
-
-  const MIN_CHARS = 200;
-  const MAX_CHARS = 5000;
-  const candidateRoots = getCandidateRoots();
-  const selector = "p, li, blockquote, figcaption";
-  const candidates = candidateRoots.flatMap((root) => Array.from(root.querySelectorAll(selector)));
-  const fallback = Array.from(document.querySelectorAll("p, li, blockquote, figcaption")).filter(
-    (node) => !candidates.includes(node),
-  );
-
-  const acceptedNodes: Element[] = [];
-
-  for (const candidate of [...candidates, ...fallback]) {
-    if (!isCandidateElement(candidate)) continue;
-
-    const text = normalizeText(candidate.textContent ?? "");
-    if (!text) continue;
-
-    const ancestorMatch = acceptedNodes.find((existing) => existing.contains(candidate));
-    if (ancestorMatch) continue;
-
-    acceptedNodes.push(candidate);
-  }
-
-  return acceptedNodes.map((candidate) => {
-    const text = normalizeText(candidate.textContent ?? "");
-    const id = `realeye-${Math.random().toString(36).slice(2, 10)}`;
-    candidate.setAttribute("data-realeye-element-id", id);
-
-    const block: ExtractedTextBlock = {
-      id,
-      text,
-      selector: candidate.id
-        ? `#${CSS.escape ? CSS.escape(candidate.id) : candidate.id}`
-        : candidate.tagName.toLowerCase(),
-    };
-
-    if (text.length < MIN_CHARS) {
-      block.skipped = true;
-      block.skipReason = "too_short";
-      block.skipExplanation = "Too short to analyze";
-    } else if (text.length > MAX_CHARS) {
-      block.skipped = true;
-      block.skipReason = "too_long";
-      block.skipExplanation = "Too long to analyze";
-    }
-
-    return block;
-  });
-}
-
-export const RESULT_PAGE_SIZE = 15;
-
-export function paginateRealEyeItems<T>(items: T[], page: number): { items: T[]; start: number; end: number; totalPages: number } {
-  const safePage = Number.isFinite(page) ? Math.max(0, Math.floor(page)) : 0;
-  const totalPages = Math.max(1, Math.ceil(items.length / RESULT_PAGE_SIZE));
-  const currentPage = Math.min(safePage, totalPages - 1);
-  const start = currentPage * RESULT_PAGE_SIZE;
-  const end = Math.min(start + RESULT_PAGE_SIZE, items.length);
-  return { items: items.slice(start, end), start, end, totalPages };
-}
-
-export function getPageHighlightPayload(
-  orderedEntries: Array<{ kind: "classified"; result: SortableClassificationResult & { explanation?: string } } | { kind: "skipped"; item: SkippedDisplayItem }>,
-  domMarkers: Map<string, string>,
-  page: number,
-): Array<{ item_id: string; domMarkerId: string; overall_state: string; explanation: string }> {
-  const pageItems = paginateRealEyeItems(orderedEntries, page).items;
-  return pageItems
-    .filter((entry): entry is { kind: "classified"; result: SortableClassificationResult & { explanation?: string } } => entry.kind === "classified")
-    .filter((entry) => entry.result.overall_state === "warning")
-    .map((entry) => ({
-      item_id: entry.result.item_id,
-      domMarkerId: domMarkers.get(entry.result.item_id) ?? entry.result.item_id,
-      overall_state: entry.result.overall_state,
-      explanation: entry.result.explanation ?? "",
-    }));
-}
-
-export function isActiveScanToken(activeToken: number, scanToken: number): boolean {
-  return activeToken === scanToken;
 }

@@ -1,24 +1,10 @@
 /// <reference types="node" />
+// Checks that the popup keeps its fixed 400px width and 480-520px height.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 
-import { POPUP_LAYOUT, isPopupWidthSupported } from "./popupLayout.ts";
-
-test("popup uses a stable readable width within Chrome limits", () => {
-  assert.equal(POPUP_LAYOUT.width, 400);
-  assert.equal(isPopupWidthSupported(POPUP_LAYOUT.width), true);
-});
-
-test("popup height allows scrolling while keeping a usable minimum", () => {
-  assert.equal(POPUP_LAYOUT.minHeight, 480);
-  assert.equal(POPUP_LAYOUT.maxHeight, 520);
-  assert.ok(POPUP_LAYOUT.maxHeight >= POPUP_LAYOUT.minHeight);
-});
-
-test("narrow zoom fallback is below the normal popup width", () => {
-  assert.ok(POPUP_LAYOUT.narrowViewport < POPUP_LAYOUT.width);
-});
+import { popupStyles } from "./popupStyles.ts";
 
 test("index HTML establishes popup width before React mounts", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -29,9 +15,9 @@ test("index HTML establishes popup width before React mounts", () => {
 });
 
 test("compact home layout removes oversized descriptions and keeps cards within 520px", () => {
-  const popup = readFileSync(new URL("./Popup.tsx", import.meta.url), "utf8");
+  const popup = readFileSync(new URL("./views/ScanModePicker.tsx", import.meta.url), "utf8");
   assert.ok(popup.includes("What would you like to scan?"));
-  assert.ok(popup.includes("min-height: 480px"));
-  assert.ok(popup.includes("min-height: 84px"));
-  assert.ok(popup.includes(".hero-card p,\n  .hero-card .info-banner"));
+  assert.ok(popupStyles.includes("min-height: 480px"));
+  assert.ok(popupStyles.includes("min-height: 84px"));
+  assert.ok(popupStyles.includes(".hero-card p,\n  .hero-card .info-banner"));
 });

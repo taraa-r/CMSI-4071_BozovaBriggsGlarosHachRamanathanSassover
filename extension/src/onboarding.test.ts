@@ -8,8 +8,6 @@ import {
   TUTORIAL_STEPS,
   shouldShowTutorial,
   shouldShowUploadNotice,
-  scanMayBegin,
-  shouldStartPendingMode,
   readOnboardingSettings,
   setTutorialCompleted,
   setUploadNoticeAcknowledged,
@@ -50,13 +48,4 @@ test("Chrome sync storage persists onboarding and upload settings", async () => 
 
   const settings = await readOnboardingSettings();
   assert.deepEqual(settings, { onboardingCompleted: true, uploadNoticeAcknowledged: true });
-});
-
-test("consent cancellation sends no scan and acceptance resumes the selected mode", () => {
-  const settings = { onboardingCompleted: true, uploadNoticeAcknowledged: false };
-  assert.equal(scanMayBegin(settings, false), false);
-  assert.equal(shouldStartPendingMode("selected", false), null);
-  assert.equal(scanMayBegin(settings, true), true);
-  assert.equal(shouldStartPendingMode("selected", true), "selected");
-  assert.equal(shouldStartPendingMode("screen", true), "screen");
 });

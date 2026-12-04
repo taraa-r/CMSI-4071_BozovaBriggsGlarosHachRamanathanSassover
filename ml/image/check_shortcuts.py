@@ -24,12 +24,16 @@ from pathlib import Path
 
 import pandas as pd
 from huggingface_hub import HfFileSystem
+from openfake import describe_image, read_group, row_groups, split_files
 from PIL import Image, ImageDraw
 
-from openfake import describe_image, read_group, row_groups, split_files
-
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "image"
-PROPERTIES = {"bytes": "File size", "width": "Width", "height": "Height", "jpeg_quality": "JPEG quality"}
+PROPERTIES = {
+    "bytes": "File size",
+    "width": "Width",
+    "height": "Height",
+    "jpeg_quality": "JPEG quality",
+}
 FLAG_LOW, FLAG_HIGH = 0.45, 0.55
 SEED = 42
 
@@ -68,16 +72,20 @@ def check_split(df: pd.DataFrame, split: str) -> list[str]:
     real, ai = info[info.label == 0], info[info.label == 1]
     print(f"\n=== {split}: {len(real):,} real | {len(ai):,} AI prepared images ===")
     print(f"{'':<26}{'real':>10}{'AI':>10}")
-    for name, rows in [("JPEG (share)", lambda d: f"{(d['format'] == 'JPEG').mean():.0%}"),
-                       ("Median width (px)", lambda d: f"{d['width'].median():.0f}"),
-                       ("Median file size (KB)", lambda d: f"{d['bytes'].median() / 1024:.1f}"),
-                       ("Median JPEG quality", lambda d: f"{d['jpeg_quality'].median():.0f}"),
-                       ("Has camera data (EXIF)", lambda d: f"{d['has_exif'].mean():.0%}"),
-                       ("Square", lambda d: f"{(d['width'] == d['height']).mean():.0%}"),
-                       ("Within SRS image limits", lambda d: f"{d['within_srs_limits'].mean():.0%}")]:
+    for name, rows in [
+        ("JPEG (share)", lambda d: f"{(d['format'] == 'JPEG').mean():.0%}"),
+        ("Median width (px)", lambda d: f"{d['width'].median():.0f}"),
+        ("Median file size (KB)", lambda d: f"{d['bytes'].median() / 1024:.1f}"),
+        ("Median JPEG quality", lambda d: f"{d['jpeg_quality'].median():.0f}"),
+        ("Has camera data (EXIF)", lambda d: f"{d['has_exif'].mean():.0%}"),
+        ("Square", lambda d: f"{(d['width'] == d['height']).mean():.0%}"),
+        ("Within SRS image limits", lambda d: f"{d['within_srs_limits'].mean():.0%}"),
+    ]:
         print(f"{name:<26}{rows(real):>10}{rows(ai):>10}")
 
-    print("\nCould this property alone tell real from AI? (AUC: 0.5 = coin flip, 1.0 = perfect shortcut)")
+    print(
+        "\nCould this property alone tell real from AI? (AUC: 0.5 = coin flip, 1.0 = perfect shortcut)"
+    )
     flagged = []
     for col, name in PROPERTIES.items():
         score = auc(info[col].astype(float), info["label"])
@@ -100,8 +108,10 @@ def inspect_model(model: str, out_dir: Path) -> None:
             if record["model"] == model:
                 data = record["image"]["bytes"]
                 info = describe_image(data)
-                print(f"  {info.get('format')} {info.get('width')}x{info.get('height')} "
-                      f"{len(data) / 1024:.0f} KB  prompt: {(record['prompt'] or '')[:60]}")
+                print(
+                    f"  {info.get('format')} {info.get('width')}x{info.get('height')} "
+                    f"{len(data) / 1024:.0f} KB  prompt: {(record['prompt'] or '')[:60]}"
+                )
                 images.append(data)
                 titles.append((record["prompt"] or "")[:26])
         if len(images) >= 16:
@@ -129,11 +139,23 @@ def main():
         df = pd.concat(pd.read_parquet(f) for f in files).reset_index(drop=True)
         flagged += check_split(df, split)
         for label, word in [(0, "real"), (1, "ai")]:
-            sample = df[df.label == label].sample(n=min(16, (df.label == label).sum()), random_state=SEED)
-            contact_sheet(list(sample["image"]), list(sample["model"]), args.data_dir / f"sheet_{split}_{word}.png")
+            sample = df[df.label == label].sample(
+                n=min(16, (df.label == label).sum()), random_state=SEED
+            )
+            contact_sheet(
+                list(sample["image"]),
+                list(sample["model"]),
+                args.data_dir / f"sheet_{split}_{word}.png",
+            )
 
-    print("\nResult: " + ("no file shortcuts found." if not flagged
-                          else "shortcuts left, decide before training:\n  " + "\n  ".join(flagged)))
+    print(
+        "\nResult: "
+        + (
+            "no file shortcuts found."
+            if not flagged
+            else "shortcuts left, decide before training:\n  " + "\n  ".join(flagged)
+        )
+    )
 
 
 if __name__ == "__main__":

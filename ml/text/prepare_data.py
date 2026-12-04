@@ -27,7 +27,6 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
-
 from mage import MAGE_REVISION, MAX_CHARS, MIN_CHARS, clean, domain, load_raw
 
 SEED = 42
@@ -44,8 +43,11 @@ def shuffle(df: pd.DataFrame) -> pd.DataFrame:
 
 def balanced_sample(df: pd.DataFrame, per_class: int) -> pd.DataFrame:
     """per_class human + per_class AI texts, ignoring writing type."""
-    return shuffle(pd.concat([df[df["label"] == label].sample(n=per_class, random_state=SEED)
-                              for label in (0, 1)]))
+    return shuffle(
+        pd.concat(
+            [df[df["label"] == label].sample(n=per_class, random_state=SEED) for label in (0, 1)]
+        )
+    )
 
 
 def domain_balanced_sample(df: pd.DataFrame, per_class: int) -> pd.DataFrame:
@@ -98,8 +100,12 @@ def main():
         "char_range": [MIN_CHARS, MAX_CHARS],
         "train_balance": args.balance,
         "splits": {
-            "train": save((domain_balanced_sample if args.balance == "domain" else balanced_sample)(
-                train, args.train_per_class), "train"),
+            "train": save(
+                (domain_balanced_sample if args.balance == "domain" else balanced_sample)(
+                    train, args.train_per_class
+                ),
+                "train",
+            ),
             "validation": save(balanced_sample(validation, VALIDATION_PER_CLASS), "validation"),
             "test": save(test, "test"),
         },

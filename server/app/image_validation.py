@@ -1,4 +1,3 @@
-
 """Validate submitted images before running detection models."""
 
 import base64
@@ -7,6 +6,7 @@ import io
 
 from PIL import Image, UnidentifiedImageError
 
+# Image limits from SRS 5.5.3.
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MIN_SIDE = 32
 MAX_SIDE = 4096
@@ -57,24 +57,14 @@ def validate_image(image_base64: str, mime_type: str):
 
             width, height = image.size
 
-            if not (
-                MIN_SIDE <= width <= MAX_SIDE
-                and MIN_SIDE <= height <= MAX_SIDE
-            ):
-                return None, (
-                    "Image dimensions must be between "
-                    "32 and 4096 pixels per side."
-                )
+            if not (MIN_SIDE <= width <= MAX_SIDE and MIN_SIDE <= height <= MAX_SIDE):
+                return None, ("Image dimensions must be between 32 and 4096 pixels per side.")
 
             if width * height > MAX_PIXELS:
-                return None, (
-                    "Image exceeds the 16 million pixel limit."
-                )
+                return None, ("Image exceeds the 16 million pixel limit.")
 
             if actual_format == "WEBP":
-                if getattr(image, "is_animated", False) or (
-                    getattr(image, "n_frames", 1) > 1
-                ):
+                if getattr(image, "is_animated", False) or (getattr(image, "n_frames", 1) > 1):
                     return None, "Animated WebP is not supported."
 
             # Verify that the image can actually be decoded.

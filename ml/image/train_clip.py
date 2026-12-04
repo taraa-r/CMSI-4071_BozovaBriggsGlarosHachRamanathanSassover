@@ -34,7 +34,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-
 from check_shortcuts import auc
 from preprocess import SETTINGS as PREPROCESS
 
@@ -52,12 +51,30 @@ def parse_args():
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
-    parser.add_argument("--head", choices=["linear", "mlp"], default="linear",
-                        help="linear: one layer (default); mlp: two layers with dropout")
-    parser.add_argument("--hidden", type=int, default=256, help="mlp only: size of the middle layer")
-    parser.add_argument("--dropout", type=float, default=0.2, help="mlp only: share of the middle layer hidden each step")
-    parser.add_argument("--compare-to", type=Path, default=None, help="earlier model folder to compare with")
-    parser.add_argument("--target-fpr", type=float, default=0.10, help="false-positive rate for the comparison cutoff")
+    parser.add_argument(
+        "--head",
+        choices=["linear", "mlp"],
+        default="linear",
+        help="linear: one layer (default); mlp: two layers with dropout",
+    )
+    parser.add_argument(
+        "--hidden", type=int, default=256, help="mlp only: size of the middle layer"
+    )
+    parser.add_argument(
+        "--dropout",
+        type=float,
+        default=0.2,
+        help="mlp only: share of the middle layer hidden each step",
+    )
+    parser.add_argument(
+        "--compare-to", type=Path, default=None, help="earlier model folder to compare with"
+    )
+    parser.add_argument(
+        "--target-fpr",
+        type=float,
+        default=0.10,
+        help="false-positive rate for the comparison cutoff",
+    )
     return parser.parse_args()
 
 
@@ -71,8 +88,10 @@ def check_features_current(data_dir: Path, features_dir: Path) -> None:
         kept = set(styles[(styles.split == split) & styles.keep].row_id)
         have = set(pd.read_parquet(features_dir / f"{split}.parquet", columns=["row_id"]).row_id)
         if kept != have:
-            raise SystemExit(f"The {split} features don't match the images kept in styles.parquet "
-                             f"({len(have):,} vs. {len(kept):,}). Rerun extract_features.py first.")
+            raise SystemExit(
+                f"The {split} features don't match the images kept in styles.parquet "
+                f"({len(have):,} vs. {len(kept):,}). Rerun extract_features.py first."
+            )
 
 
 def at_fpr(df: pd.DataFrame, target: float) -> dict:
@@ -82,11 +101,17 @@ def at_fpr(df: pd.DataFrame, target: float) -> dict:
     tp, fp = int((ai.score >= cutoff).sum()), int((real.score >= cutoff).sum())
     recall, precision = tp / len(ai), tp / max(tp + fp, 1)
     return {
-        "cutoff": round(cutoff, 4), "recall": round(recall, 4),
-        "f1": round(2 * precision * recall / (precision + recall), 4) if precision + recall else 0.0,
-        "false_positive_rate_by_real_source": real.groupby("model").score.apply(
-            lambda s: round(float((s >= cutoff).mean()), 3)).to_dict(),
-        "recall_by_style": ai.groupby("style").score.apply(lambda s: round(float((s >= cutoff).mean()), 3)).to_dict(),
+        "cutoff": round(cutoff, 4),
+        "recall": round(recall, 4),
+        "f1": round(2 * precision * recall / (precision + recall), 4)
+        if precision + recall
+        else 0.0,
+        "false_positive_rate_by_real_source": real.groupby("model")
+        .score.apply(lambda s: round(float((s >= cutoff).mean()), 3))
+        .to_dict(),
+        "recall_by_style": ai.groupby("style")
+        .score.apply(lambda s: round(float((s >= cutoff).mean()), 3))
+        .to_dict(),
     }
 
 
@@ -96,9 +121,9 @@ def make_head(kind: str, dim: int, hidden: int = 256, dropout: float = 0.2) -> t
         return torch.nn.Linear(dim, 1)
     return torch.nn.Sequential(
         torch.nn.Linear(dim, hidden),  # 512 CLIP numbers -> `hidden` mini-detectors
-        torch.nn.GELU(),               # the bend: each mini-detector switches on only for its pattern
-        torch.nn.Dropout(dropout),     # training only: randomly hides some, so none is relied on alone
-        torch.nn.Linear(hidden, 1),    # mini-detectors -> one AI score
+        torch.nn.GELU(),  # the bend: each mini-detector switches on only for its pattern
+        torch.nn.Dropout(dropout),  # training only: randomly hides some, so none is relied on alone
+        torch.nn.Linear(hidden, 1),  # mini-detectors -> one AI score
     )
 
 
@@ -124,12 +149,18 @@ def score_with(model_dir: Path, x_val_raw: torch.Tensor) -> np.ndarray:
 
 
 def print_comparison(rows: dict, target: float) -> None:
-    print(f"\nSame validation images; first-look cutoff 0.5, then the cutoff that flags {target:.0%} of real images:")
+    print(
+        f"\nSame validation images; first-look cutoff 0.5, then the cutoff that flags {target:.0%} of real images:"
+    )
     for name, (overall, fixed) in rows.items():
-        sources = " | ".join(f"{s} FPR {v:.3f}" for s, v in fixed["false_positive_rate_by_real_source"].items())
-        print(f"  {name:<9} @0.5: F1 {overall['f1']:.3f}, FPR {overall['false_positive_rate']:.3f}, "
-              f"AUC {overall['auc']:.3f} || @{fixed['cutoff']:.3f}: recall {fixed['recall']:.3f}, "
-              f"F1 {fixed['f1']:.3f} | {sources}")
+        sources = " | ".join(
+            f"{s} FPR {v:.3f}" for s, v in fixed["false_positive_rate_by_real_source"].items()
+        )
+        print(
+            f"  {name:<9} @0.5: F1 {overall['f1']:.3f}, FPR {overall['false_positive_rate']:.3f}, "
+            f"AUC {overall['auc']:.3f} || @{fixed['cutoff']:.3f}: recall {fixed['recall']:.3f}, "
+            f"F1 {fixed['f1']:.3f} | {sources}"
+        )
         print(f"  {'':<9} recall by style @{fixed['cutoff']:.3f}: {fixed['recall_by_style']}")
 
 
@@ -151,7 +182,9 @@ def train(x_train, y_train, x_val, y_val, weight_decay, args):
     """Return (best validation loss, best epoch, best head state, loss per epoch)."""
     torch.manual_seed(SEED)
     layer = make_head(args.head, x_train.shape[-1], args.hidden, args.dropout)
-    optimizer = torch.optim.AdamW(layer.parameters(), lr=args.learning_rate, weight_decay=weight_decay)
+    optimizer = torch.optim.AdamW(
+        layer.parameters(), lr=args.learning_rate, weight_decay=weight_decay
+    )
     loss_fn = torch.nn.BCEWithLogitsLoss()
     generator = torch.Generator().manual_seed(SEED)
     n, views = x_train.shape[0], x_train.shape[1]
@@ -161,7 +194,7 @@ def train(x_train, y_train, x_val, y_val, weight_decay, args):
         order = torch.randperm(n, generator=generator)
         layer.train()  # dropout on while learning
         for start in range(0, n, args.batch_size):
-            idx = order[start:start + args.batch_size]
+            idx = order[start : start + args.batch_size]
             optimizer.zero_grad()
             loss = loss_fn(layer(x_train[idx, view[idx]]).squeeze(1), y_train[idx])
             loss.backward()
@@ -183,10 +216,13 @@ def rates(df: pd.DataFrame) -> dict:
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     return {
-        "f1": round(2 * precision * recall / (precision + recall), 4) if precision + recall else 0.0,
+        "f1": round(2 * precision * recall / (precision + recall), 4)
+        if precision + recall
+        else 0.0,
         "accuracy": round((tp + tn) / len(df), 4),
         "false_positive_rate": round(fp / (fp + tn), 4) if fp + tn else None,
-        "recall": round(recall, 4), "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "precision": round(precision, 4),
         "auc": round(auc(df.score, df.label), 4) if len(real) and len(ai) else None,
         "confusion": {"true_ai": tp, "missed_ai": fn, "false_alarm": fp, "true_real": tn},
     }
@@ -197,11 +233,15 @@ def breakdown(df: pd.DataFrame) -> dict:
     real, ai = df[df.label == 0], df[df.label == 1]
     by_generator = ai.groupby("model").score.apply(lambda s: round(float((s >= 0.5).mean()), 3))
     return {
-        "false_positive_rate_by_real_source": real.groupby("model").score.apply(
-            lambda s: round(float((s >= 0.5).mean()), 3)).to_dict(),
-        "false_positive_rate_by_style": real.groupby("style").score.apply(
-            lambda s: round(float((s >= 0.5).mean()), 3)).to_dict(),
-        "recall_by_style": ai.groupby("style").score.apply(lambda s: round(float((s >= 0.5).mean()), 3)).to_dict(),
+        "false_positive_rate_by_real_source": real.groupby("model")
+        .score.apply(lambda s: round(float((s >= 0.5).mean()), 3))
+        .to_dict(),
+        "false_positive_rate_by_style": real.groupby("style")
+        .score.apply(lambda s: round(float((s >= 0.5).mean()), 3))
+        .to_dict(),
+        "recall_by_style": ai.groupby("style")
+        .score.apply(lambda s: round(float((s >= 0.5).mean()), 3))
+        .to_dict(),
         "recall_by_generator": by_generator.sort_values().to_dict(),
         # Does the score just follow image detail? Near 0 is good (DATASETS.md, file-size gap).
         "score_vs_file_size_spearman": {
@@ -224,9 +264,14 @@ def main():
     scale = scaler(x_train)
     x_train = (x_train - scale["mean"]) / scale["std"]
     x_val = (x_val - scale["mean"]) / scale["std"]
-    head_desc = (f"linear {x_train.shape[-1]} -> 1" if args.head == "linear" else
-                 f"mlp {x_train.shape[-1]} -> {args.hidden} (GELU, dropout {args.dropout}) -> 1")
-    print(f"Train {len(y_train):,} images x {x_train.shape[1]} versions | validation {len(y_val):,} | head: {head_desc}")
+    head_desc = (
+        f"linear {x_train.shape[-1]} -> 1"
+        if args.head == "linear"
+        else f"mlp {x_train.shape[-1]} -> {args.hidden} (GELU, dropout {args.dropout}) -> 1"
+    )
+    print(
+        f"Train {len(y_train):,} images x {x_train.shape[1]} versions | validation {len(y_val):,} | head: {head_desc}"
+    )
 
     runs = {}
     for wd in WEIGHT_DECAYS:
@@ -237,7 +282,9 @@ def main():
     best = runs[wd]
     print(f"Chosen: weight decay {wd}, round {best['epoch']}")
     if best["epoch"] == args.epochs:
-        print(f"  Note: still improving at the last round; try again with --epochs {args.epochs * 2}.")
+        print(
+            f"  Note: still improving at the last round; try again with --epochs {args.epochs * 2}."
+        )
 
     layer = make_head(args.head, x_train.shape[-1], args.hidden, args.dropout)
     layer.load_state_dict(best["state"])
@@ -247,18 +294,28 @@ def main():
     scores = val_info.assign(logit=logits, score=1 / (1 + np.exp(-logits)))
 
     overall = rates(scores)
-    print(f"\nValidation (first-look cutoff 0.5): F1 {overall['f1']:.3f} | accuracy {overall['accuracy']:.3f} | "
-          f"false-positive rate {overall['false_positive_rate']:.3f} | AUC {overall['auc']:.3f}")
+    print(
+        f"\nValidation (first-look cutoff 0.5): F1 {overall['f1']:.3f} | accuracy {overall['accuracy']:.3f} | "
+        f"false-positive rate {overall['false_positive_rate']:.3f} | AUC {overall['auc']:.3f}"
+    )
     details = breakdown(scores)
     print("False-positive rate by real source:", details["false_positive_rate_by_real_source"])
     print("Score vs. file size (Spearman):", details["score_vs_file_size_spearman"])
     details[f"at_fpr_{args.target_fpr}"] = at_fpr(scores, args.target_fpr)
     if args.compare_to:
         old = val_info.assign(score=score_with(args.compare_to, x_val_raw))
-        details["comparison"] = {"model": str(args.compare_to), "validation": rates(old),
-                                 f"at_fpr_{args.target_fpr}": at_fpr(old, args.target_fpr)}
-        print_comparison({"earlier": (rates(old), at_fpr(old, args.target_fpr)),
-                          "new": (overall, details[f"at_fpr_{args.target_fpr}"])}, args.target_fpr)
+        details["comparison"] = {
+            "model": str(args.compare_to),
+            "validation": rates(old),
+            f"at_fpr_{args.target_fpr}": at_fpr(old, args.target_fpr),
+        }
+        print_comparison(
+            {
+                "earlier": (rates(old), at_fpr(old, args.target_fpr)),
+                "new": (overall, details[f"at_fpr_{args.target_fpr}"]),
+            },
+            args.target_fpr,
+        )
 
     settings = json.loads((features_dir / "settings.json").read_text())
     out_dir = args.out_dir or MODELS_DIR / f"clip-{args.head}-{datetime.now():%Y%m%d-%H%M}"
@@ -267,25 +324,61 @@ def main():
     if args.head == "linear":
         saved = {**best["state"], **scaling}  # same format as before, so older readers still work
     else:
-        saved = {"head": "mlp", "hidden": args.hidden, "dropout": args.dropout, "state": best["state"], **scaling}
+        saved = {
+            "head": "mlp",
+            "hidden": args.hidden,
+            "dropout": args.dropout,
+            "state": best["state"],
+            **scaling,
+        }
     torch.save(saved, out_dir / "head.pt")
     manifest_path = args.data_dir / "manifest.json"
-    (out_dir / "config.json").write_text(json.dumps({
-        **settings, "head": f"{head_desc} on L2-normalized, then standardized (head.pt mean/std) features; score = sigmoid(logit)",
-        "head_kind": args.head,
-        "label_meaning": {"0": "real", "1": "AI"}, "preprocess": PREPROCESS,
-        "chosen": {"weight_decay": wd, "epoch": best["epoch"]},
-        "training": {"epochs": args.epochs, "batch_size": args.batch_size, "learning_rate": args.learning_rate,
-                     "weight_decays_tried": WEIGHT_DECAYS, "seed": SEED,
-                     **({"hidden": args.hidden, "dropout": args.dropout} if args.head == "mlp" else {})},
-        "dataset_revision": json.loads(manifest_path.read_text()).get("dataset_revision") if manifest_path.exists() else None,
-    }, indent=2))
-    (out_dir / "metrics.json").write_text(json.dumps({
-        "validation": overall, **details,
-        "validation_loss_by_weight_decay": {str(k): v["history"] for k, v in runs.items()},
-        "train_images": len(y_train), "validation_images": len(y_val),
-    }, indent=2))
-    scores[["row_id", "label", "model", "style", "kb", "logit", "score"]].to_csv(out_dir / "validation_scores.csv", index=False)
+    (out_dir / "config.json").write_text(
+        json.dumps(
+            {
+                **settings,
+                "head": (
+                    f"{head_desc} on L2-normalized, then standardized (head.pt mean/std) "
+                    "features; score = sigmoid(logit)"
+                ),
+                "head_kind": args.head,
+                "label_meaning": {"0": "real", "1": "AI"},
+                "preprocess": PREPROCESS,
+                "chosen": {"weight_decay": wd, "epoch": best["epoch"]},
+                "training": {
+                    "epochs": args.epochs,
+                    "batch_size": args.batch_size,
+                    "learning_rate": args.learning_rate,
+                    "weight_decays_tried": WEIGHT_DECAYS,
+                    "seed": SEED,
+                    **(
+                        {"hidden": args.hidden, "dropout": args.dropout}
+                        if args.head == "mlp"
+                        else {}
+                    ),
+                },
+                "dataset_revision": json.loads(manifest_path.read_text()).get("dataset_revision")
+                if manifest_path.exists()
+                else None,
+            },
+            indent=2,
+        )
+    )
+    (out_dir / "metrics.json").write_text(
+        json.dumps(
+            {
+                "validation": overall,
+                **details,
+                "validation_loss_by_weight_decay": {str(k): v["history"] for k, v in runs.items()},
+                "train_images": len(y_train),
+                "validation_images": len(y_val),
+            },
+            indent=2,
+        )
+    )
+    scores[["row_id", "label", "model", "style", "kb", "logit", "score"]].to_csv(
+        out_dir / "validation_scores.csv", index=False
+    )
     print(f"\nSaved to {out_dir}")
 
 

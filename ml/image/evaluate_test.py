@@ -39,12 +39,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-from PIL import Image
-
 from calibrate import calibration_bins, ece, metrics, nll, print_bins_table, save_chart, sigmoid
 from check_shortcuts import auc, contact_sheet
 from extract_features import encode
 from label_styles import CLIP_MODEL, CLIP_REVISION, STYLES
+from PIL import Image
 from train_clip import load_head
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "image"
@@ -54,10 +53,16 @@ TARGET_F1, TARGET_FPR = 0.75, 0.10
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model-dir", type=Path, required=True, help="folder with head.pt and calibration.json")
-    parser.add_argument("--data-dir", type=Path, default=DATA_DIR, help="folder with the prepared test-*.parquet")
+    parser.add_argument(
+        "--model-dir", type=Path, required=True, help="folder with head.pt and calibration.json"
+    )
+    parser.add_argument(
+        "--data-dir", type=Path, default=DATA_DIR, help="folder with the prepared test-*.parquet"
+    )
     parser.add_argument("--batch-size", type=int, default=128)
-    parser.add_argument("--force", action="store_true", help="run again even though test results exist")
+    parser.add_argument(
+        "--force", action="store_true", help="run again even though test results exist"
+    )
     return parser.parse_args()
 
 
@@ -68,7 +73,9 @@ def read_split(data_dir: Path, split: str, columns=None) -> pd.DataFrame:
     return pd.concat(pd.read_parquet(f, columns=columns) for f in files).reset_index(drop=True)
 
 
-def clip_features(test: pd.DataFrame, data_dir: Path, batch_size: int) -> tuple[np.ndarray, pd.DataFrame]:
+def clip_features(
+    test: pd.DataFrame, data_dir: Path, batch_size: int
+) -> tuple[np.ndarray, pd.DataFrame]:
     """512 CLIP features and style probabilities per test image, computed once and cached."""
     features_dir = data_dir / "features"
     npy, info_path = features_dir / "test.npy", features_dir / "test.parquet"
@@ -80,6 +87,7 @@ def clip_features(test: pd.DataFrame, data_dir: Path, batch_size: int) -> tuple[
         print("Saved test features don't match the prepared test images; running CLIP again.")
 
     from transformers import CLIPModel, CLIPProcessor
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"Running CLIP on {len(test):,} test images ({device})...")
     model = CLIPModel.from_pretrained(CLIP_MODEL, revision=CLIP_REVISION).to(device).eval()
@@ -91,8 +99,12 @@ def clip_features(test: pd.DataFrame, data_dir: Path, batch_size: int) -> tuple[
 
     out = np.zeros((len(test), 512), dtype=np.float16)
     for start in range(0, len(test), batch_size):
-        batch = [Image.open(io.BytesIO(data)).convert("RGB") for data in test["image"].iloc[start:start + batch_size]]
-        out[start:start + len(batch)] = encode(batch, model, processor, device)  # same as extract_features.py
+        batch = [
+            Image.open(io.BytesIO(data)).convert("RGB")
+            for data in test["image"].iloc[start : start + batch_size]
+        ]
+        # Same encoding as extract_features.py
+        out[start : start + len(batch)] = encode(batch, model, processor, device)
         print(f"\r  {min(start + batch_size, len(test)):,} / {len(test):,}", end="")
     print()
     x = torch.from_numpy(out.astype(np.float32))
@@ -110,17 +122,24 @@ def training_validation_loss(model_dir: Path) -> dict | None:
     """The validation loss of the saved head when it was chosen (train_clip.py: lowest of all rounds)."""
     try:
         chosen = json.loads((model_dir / "config.json").read_text())["chosen"]
-        history = json.loads((model_dir / "metrics.json").read_text())["validation_loss_by_weight_decay"]
+        history = json.loads((model_dir / "metrics.json").read_text())[
+            "validation_loss_by_weight_decay"
+        ]
         losses = history[str(float(chosen["weight_decay"]))]
-        return {"loss": float(losses[chosen["epoch"] - 1]), "weight_decay": chosen["weight_decay"],
-                "round": chosen["epoch"]}
+        return {
+            "loss": float(losses[chosen["epoch"] - 1]),
+            "weight_decay": chosen["weight_decay"],
+            "round": chosen["epoch"],
+        }
     except (OSError, KeyError, IndexError, ValueError):
         return None
 
 
 def summary_line(r):
-    return (f"F1 {r['f1']:.3f} | false-positive rate {r['false_positive_rate']:.1%} | "
-            f"recall {r['recall']:.1%} | precision {r['precision']:.1%} | accuracy {r['accuracy']:.1%}")
+    return (
+        f"F1 {r['f1']:.3f} | false-positive rate {r['false_positive_rate']:.1%} | "
+        f"recall {r['recall']:.1%} | precision {r['precision']:.1%} | accuracy {r['accuracy']:.1%}"
+    )
 
 
 def balanced(df):
@@ -134,34 +153,51 @@ def main():
     if not cal_path.exists():
         sys.exit(f"No calibration.json in {args.model_dir}. Run calibrate.py first.")
     if out_path.exists() and not args.force:
-        sys.exit(f"{out_path} already exists: this model was already tested.\n"
-                 "The test set should be used once. Changing anything after seeing test results makes them\n"
-                 "optimistic. To run again anyway (e.g. the first run crashed or used the wrong files), add --force.")
+        sys.exit(
+            f"{out_path} already exists: this model was already tested.\n"
+            "The test set should be used once. Changing anything after seeing test results makes them\n"
+            "optimistic. To run again anyway (e.g. the first run crashed or used the wrong files), add --force."
+        )
     cal = json.loads(cal_path.read_text())
     if cal.get("method") != "platt":
-        sys.exit(f"calibration.json method is {cal.get('method')!r}; expected 'platt'. Rerun calibrate.py.")
+        sys.exit(
+            f"calibration.json method is {cal.get('method')!r}; expected 'platt'. Rerun calibrate.py."
+        )
     a, b, cutoff = cal["a"], cal["b"], cal["cutoff"]
-    print(f"Using {cal.get('fitted_method', 'platt')} calibration (a = {a:.3f}, b = {b:.3f}) "
-          f"and cutoff {cutoff:.4f} from {cal_path.name}")
+    print(
+        f"Using {cal.get('fitted_method', 'platt')} calibration (a = {a:.3f}, b = {b:.3f}) "
+        f"and cutoff {cutoff:.4f} from {cal_path.name}"
+    )
 
     test = read_split(args.data_dir, "test")
     if test.empty:
         sys.exit(f"No test-*.parquet in {args.data_dir}. Run prepare_data.py --splits test first.")
     counts = test["label"].value_counts()
-    print(f"Test set: {len(test):,} images (real {counts.get(0, 0):,} | AI {counts.get(1, 0):,}); "
-          f"real sources: {', '.join(sorted(test[test.label == 0]['model'].unique()))}")
+    print(
+        f"Test set: {len(test):,} images (real {counts.get(0, 0):,} | AI {counts.get(1, 0):,}); "
+        f"real sources: {', '.join(sorted(test[test.label == 0]['model'].unique()))}"
+    )
 
     # 1. Checks.
-    earlier = pd.concat([read_split(args.data_dir, s, ["image_sha256", "label", "model"]) for s in ("train", "validation")])
+    earlier = pd.concat(
+        [
+            read_split(args.data_dir, s, ["image_sha256", "label", "model"])
+            for s in ("train", "validation")
+        ]
+    )
     leaked = test["image_sha256"].isin(set(earlier["image_sha256"]))
     seen_generators = set(earlier[earlier["label"] == 1]["model"])
     test_generators = set(test[test["label"] == 1]["model"])
     overlap = sorted(test_generators & seen_generators)
     print("\n=== 1. Checks ===")
-    print(f"Test images also in train or validation: {int(leaked.sum()):,}"
-          + ("  (none: the model has not seen these images)" if not leaked.any() else ""))
-    print(f"Test generators: {len(test_generators)}; also used in train or validation: "
-          + (", ".join(overlap) if overlap else "none (all unseen, as expected)"))
+    print(
+        f"Test images also in train or validation: {int(leaked.sum()):,}"
+        + ("  (none: the model has not seen these images)" if not leaked.any() else "")
+    )
+    print(
+        f"Test generators: {len(test_generators)}; also used in train or validation: "
+        + (", ".join(overlap) if overlap else "none (all unseen, as expected)")
+    )
 
     # 2. CLIP features and styles.
     print()
@@ -189,12 +225,19 @@ def main():
     bal_metrics = None
     if counts.get(0, 0) != counts.get(1, 0):
         bal = balanced(test)
-        bal_metrics = {**metrics(bal["estimate"].to_numpy(), bal["label"].to_numpy(), cutoff), "rows": len(bal)}
+        bal_metrics = {
+            **metrics(bal["estimate"].to_numpy(), bal["label"].to_numpy(), cutoff),
+            "rows": len(bal),
+        }
         print(f"Balanced {len(bal):,} (50/50): {summary_line(bal_metrics)}")
     f1_pass, fpr_pass = overall["f1"] >= TARGET_F1, overall["false_positive_rate"] <= TARGET_FPR
-    print(f"\nF1 >= {TARGET_F1} (SRS 5.4.9):                 {'PASS' if f1_pass else 'FAIL'} ({overall['f1']:.3f})")
-    print(f"False-positive rate <= {TARGET_FPR:.0%} (SRS 5.4.21):  "
-          f"{'PASS' if fpr_pass else 'FAIL'} ({overall['false_positive_rate']:.1%})")
+    print(
+        f"\nF1 >= {TARGET_F1} (SRS 5.4.9):                 {'PASS' if f1_pass else 'FAIL'} ({overall['f1']:.3f})"
+    )
+    print(
+        f"False-positive rate <= {TARGET_FPR:.0%} (SRS 5.4.21):  "
+        f"{'PASS' if fpr_pass else 'FAIL'} ({overall['false_positive_rate']:.1%})"
+    )
     val = cal.get("metrics_on_half_a_at_cutoff")
     if val:
         print(f"\nValidation (half A) for comparison: {summary_line(val)}")
@@ -211,15 +254,27 @@ def main():
     print("\n=== 3. Real images wrongly flagged as AI, by source and style ===")
     by_source = {}
     for name, g in real.groupby("model"):
-        by_source[name] = {"images": len(g), "flagged": int(g.flagged.sum()),
-                           "false_positive_rate": float(g.flagged.mean()), "average_estimate": float(g.estimate.mean())}
-        print(f"  {name:<10} {g.flagged.mean():>6.1%}  ({int(g.flagged.sum())} of {len(g)})   "
-              f"average estimate {g.estimate.mean():.2f}")
+        by_source[name] = {
+            "images": len(g),
+            "flagged": int(g.flagged.sum()),
+            "false_positive_rate": float(g.flagged.mean()),
+            "average_estimate": float(g.estimate.mean()),
+        }
+        print(
+            f"  {name:<10} {g.flagged.mean():>6.1%}  ({int(g.flagged.sum())} of {len(g)})   "
+            f"average estimate {g.estimate.mean():.2f}"
+        )
     real_by_style = {}
     for (source, style), g in real.groupby(["model", "style"]):
-        real_by_style[f"{source}/{style}"] = {"images": len(g), "false_positive_rate": float(g.flagged.mean())}
+        real_by_style[f"{source}/{style}"] = {
+            "images": len(g),
+            "false_positive_rate": float(g.flagged.mean()),
+        }
         share = g.flagged.sum() / n_fa if n_fa else 0
-        print(f"  {source:<10} {style:<13} {g.flagged.mean():>6.1%}  ({int(g.flagged.sum())} of {len(g)}; {share:.0%} of all false alarms)")
+        print(
+            f"  {source:<10} {style:<13} {g.flagged.mean():>6.1%}  "
+            f"({int(g.flagged.sum())} of {len(g)}; {share:.0%} of all false alarms)"
+        )
 
     print("\n=== 4. AI images caught (recall), by style and by generator ===")
     ai_by_style = {}
@@ -247,42 +302,73 @@ def main():
     val_b = cal.get("on_half_b", {}).get("Platt")
     val_b_raw = cal.get("on_half_b", {}).get("Raw")
     if val_b:
-        print(f"Validation half B, calibrated: ECE {val_b['ece']:.3f}, log loss {val_b['log_loss']:.4f}"
-              + (f" (raw: ECE {val_b_raw['ece']:.3f}, log loss {val_b_raw['log_loss']:.4f})" if val_b_raw else ""))
+        print(
+            f"Validation half B, calibrated: ECE {val_b['ece']:.3f}, log loss {val_b['log_loss']:.4f}"
+            + (
+                f" (raw: ECE {val_b_raw['ece']:.3f}, log loss {val_b_raw['log_loss']:.4f})"
+                if val_b_raw
+                else ""
+            )
+        )
     training_val = training_validation_loss(args.model_dir)
     if training_val:
-        print(f"Validation loss during training (raw, all validation, chosen round): {training_val['loss']:.4f} "
-              f"(weight decay {training_val['weight_decay']}, round {training_val['round']})")
-    print("Compare calibrated with calibrated and raw with raw. Higher on test = more often confidently wrong.")
+        print(
+            f"Validation loss during training (raw, all validation, chosen round): {training_val['loss']:.4f} "
+            f"(weight decay {training_val['weight_decay']}, round {training_val['round']})"
+        )
+    print(
+        "Compare calibrated with calibrated and raw with raw. Higher on test = more often confidently wrong."
+    )
     print_bins_table({"Raw": p_raw, "Calibrated": p}, y)
     wrong = flagged != (y == 1)
     sure = np.where(y[wrong] == 0, p[wrong], 1 - p[wrong])  # estimate given to the wrong answer
-    confident = {f"over_{lvl}": float((sure > lvl).mean()) if wrong.any() else 0.0 for lvl in (0.9, 0.99)}
-    print(f"\nWrong answers at the cutoff: {int(wrong.sum()):,} of {len(y):,}; "
-          f"{confident['over_0.9']:.0%} of them over 90% sure, {confident['over_0.99']:.0%} over 99% sure")
+    confident = {
+        f"over_{lvl}": float((sure > lvl).mean()) if wrong.any() else 0.0 for lvl in (0.9, 0.99)
+    }
+    print(
+        f"\nWrong answers at the cutoff: {int(wrong.sum()):,} of {len(y):,}; "
+        f"{confident['over_0.9']:.0%} of them over 90% sure, {confident['over_0.99']:.0%} over 99% sure"
+    )
 
     # 5. Save.
     record = {
         "model": args.model_dir.name,
         "evaluated": datetime.now().isoformat(timespec="seconds"),
-        "calibration_used": {k: cal[k] for k in ("method", "fitted_method", "a", "b", "cutoff",
-                                                  "target_false_positive_rate") if k in cal},
-        "test_rows": len(test), "test_real": int(counts.get(0, 0)), "test_ai": int(counts.get(1, 0)),
-        "checks": {"images_also_in_train_or_validation": int(leaked.sum()),
-                   "test_generators": len(test_generators), "generators_seen_in_development": overlap},
+        "calibration_used": {
+            k: cal[k]
+            for k in ("method", "fitted_method", "a", "b", "cutoff", "target_false_positive_rate")
+            if k in cal
+        },
+        "test_rows": len(test),
+        "test_real": int(counts.get(0, 0)),
+        "test_ai": int(counts.get(1, 0)),
+        "checks": {
+            "images_also_in_train_or_validation": int(leaked.sum()),
+            "test_generators": len(test_generators),
+            "generators_seen_in_development": overlap,
+        },
         "metrics": overall,
         "metrics_balanced": bal_metrics,
         "metrics_without_leaked_images": no_leak,
-        "targets": {"f1": TARGET_F1, "false_positive_rate": TARGET_FPR, "f1_pass": f1_pass, "fpr_pass": fpr_pass},
+        "targets": {
+            "f1": TARGET_F1,
+            "false_positive_rate": TARGET_FPR,
+            "f1_pass": f1_pass,
+            "fpr_pass": fpr_pass,
+        },
         "validation_for_comparison": {
             "metrics_half_a_at_cutoff": val,
-            "half_b": {"calibrated": val_b, "raw": val_b_raw},  # ECE, log loss, Brier (calibrate.py)
-            "training_validation_loss": training_val,         # raw logits, all validation (train_clip.py)
+            # ECE, log loss, Brier (calibrate.py)
+            "half_b": {"calibrated": val_b, "raw": val_b_raw},
+            "training_validation_loss": training_val,  # raw logits, all validation (train_clip.py)
         },
         "false_positives_by_source": by_source,
         "false_positives_by_source_and_style": real_by_style,
         "recall_by_style": ai_by_style,
-        "recall_by_generator": {k: {"images": int(r.images), "recall": float(r.recall)} for k, r in by_generator.iterrows()},
+        "recall_by_generator": {
+            k: {"images": int(r.images), "recall": float(r.recall)}
+            for k, r in by_generator.iterrows()
+        },
         "recall_by_generator_type": by_type,
         "ece": {"raw": ece_raw, "calibrated": ece_cal},
         "log_loss": {"raw": loss_raw, "calibrated": loss_cal},
@@ -290,21 +376,37 @@ def main():
         "confidence_of_wrong_answers": confident,
     }
     out_path.write_text(json.dumps(record, indent=2))
-    test.sort_values("estimate", ascending=False)[["row_id", "label", "model", "type", "style", "kb", "logit", "estimate"]].to_csv(
-        args.model_dir / "test_scores.csv", index=False)
-    save_chart(args.model_dir / "reliability_test.png",
-               {"Raw scores": calibration_bins(p_raw, y), "Calibrated": calibration_bins(p, y)},
-               "Image model: reliability on the test set")
+    test.sort_values("estimate", ascending=False)[
+        ["row_id", "label", "model", "type", "style", "kb", "logit", "estimate"]
+    ].to_csv(args.model_dir / "test_scores.csv", index=False)
+    save_chart(
+        args.model_dir / "reliability_test.png",
+        {"Raw scores": calibration_bins(p_raw, y), "Calibrated": calibration_bins(p, y)},
+        "Image model: reliability on the test set",
+    )
     errors_dir = args.model_dir / "test_errors"
     errors_dir.mkdir(exist_ok=True)
-    title = lambda r: f"{r.estimate:.2f} {r['style']} {r.kb:.0f}KB"
+
+    def title(r):
+        return f"{r.estimate:.2f} {r['style']} {r.kb:.0f}KB"
+
     for source, g in real[real["flagged"]].groupby("model"):
         top = g.sort_values("estimate", ascending=False).head(16)
-        contact_sheet(list(top["image"]), [title(r) for _, r in top.iterrows()], errors_dir / f"false_alarms_{source}_top.png")
+        contact_sheet(
+            list(top["image"]),
+            [title(r) for _, r in top.iterrows()],
+            errors_dir / f"false_alarms_{source}_top.png",
+        )
     missed = ai[~ai["flagged"]].sort_values("estimate").head(16)
     if len(missed):
-        contact_sheet(list(missed["image"]), [title(r) for _, r in missed.iterrows()], errors_dir / "missed_ai_top.png")
-    print(f"\nSaved test_results.json, test_scores.csv, reliability_test.png and test_errors/ to {args.model_dir}")
+        contact_sheet(
+            list(missed["image"]),
+            [title(r) for _, r in missed.iterrows()],
+            errors_dir / "missed_ai_top.png",
+        )
+    print(
+        f"\nSaved test_results.json, test_scores.csv, reliability_test.png and test_errors/ to {args.model_dir}"
+    )
 
 
 if __name__ == "__main__":

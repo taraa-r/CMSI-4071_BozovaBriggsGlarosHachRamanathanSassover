@@ -21,6 +21,7 @@ export interface AnalyzeRequest {
   items: AnalyzeItem[];
 }
 
+/** The server's result for one item (see docs/api-contract.md for each field). */
 export interface ItemResult {
   item_id: string;
   type: ItemType;
@@ -50,6 +51,7 @@ export interface AnalyzeResponse {
   results: ItemResult[];
 }
 
+/** A failed request. `status` is null when the server could not be reached. */
 export class ApiError extends Error {
   readonly status: number | null;
   readonly code: string | null;
@@ -62,6 +64,7 @@ export class ApiError extends Error {
   }
 }
 
+/** Turn an error from analyze() into a short message for the popup. */
 export function friendlyApiError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status == null) return "Service unavailable. Start the RealEye backend and try again.";
@@ -80,6 +83,7 @@ export function friendlyApiError(error: unknown): string {
   return "The analysis could not be completed. Please try again.";
 }
 
+/** POST one batch (up to 10 items) to /analyze. Throws ApiError if it fails. */
 export async function analyze(request: AnalyzeRequest): Promise<AnalyzeResponse> {
   let response: Response;
   try {
@@ -106,12 +110,16 @@ export async function analyze(request: AnalyzeRequest): Promise<AnalyzeResponse>
     const code = record?.error?.code ?? null;
     const message = record?.error?.message;
 
-    throw new ApiError(response.status, code, typeof message === "string" ? message : `Server returned ${response.status}`);
+    throw new ApiError(
+      response.status,
+      code,
+      typeof message === "string" ? message : `Server returned ${response.status}`,
+    );
   }
 
   let body: AnalyzeResponse;
   try {
-    body = bodyText ? JSON.parse(bodyText) as AnalyzeResponse : null as unknown as AnalyzeResponse;
+    body = bodyText ? (JSON.parse(bodyText) as AnalyzeResponse) : (null as unknown as AnalyzeResponse);
   } catch {
     throw new ApiError(response.status, "invalid_response", "The server returned an invalid response.");
   }

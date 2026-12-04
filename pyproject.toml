@@ -1,0 +1,27 @@
+# Shared Python style settings for server/ and ml/.
+# This file only configures tools; each folder keeps its own requirements.txt.
+#
+# Format:  ruff format server ml
+# Lint:    ruff check server ml        (add --fix to apply safe fixes)
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["**/.venv", "ml/data", "ml/models", "server/models"]
+
+[tool.ruff.lint]
+# E/W: pycodestyle, F: pyflakes, I: import order, B: likely bugs, UP: modern syntax.
+select = ["E", "W", "F", "I", "B", "UP"]
+# zip() strictness: the zipped lists are built to the same length, so the default is fine.
+ignore = ["B905"]
+
+[tool.ruff.lint.pycodestyle]
+# The formatter wraps code at 100. Long strings and comments may run to 120.
+max-line-length = 120
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+combine-as-imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["server/tests"]

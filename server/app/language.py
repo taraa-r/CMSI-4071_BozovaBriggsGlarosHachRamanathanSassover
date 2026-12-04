@@ -7,18 +7,36 @@ from .config import ENGLISH_MIN_CONFIDENCE
 # Common web languages the detector chooses between. Text in other languages is matched to the
 # closest of these, which is still "not English" in almost all cases.
 LANGUAGES = [
-    Language.ENGLISH, Language.SPANISH, Language.FRENCH, Language.GERMAN, Language.ITALIAN,
-    Language.PORTUGUESE, Language.DUTCH, Language.RUSSIAN, Language.POLISH, Language.TURKISH,
-    Language.ARABIC, Language.HINDI, Language.CHINESE, Language.JAPANESE, Language.KOREAN,
-    Language.VIETNAMESE, Language.INDONESIAN, Language.TAGALOG,
+    Language.ENGLISH,
+    Language.SPANISH,
+    Language.FRENCH,
+    Language.GERMAN,
+    Language.ITALIAN,
+    Language.PORTUGUESE,
+    Language.DUTCH,
+    Language.RUSSIAN,
+    Language.POLISH,
+    Language.TURKISH,
+    Language.ARABIC,
+    Language.HINDI,
+    Language.CHINESE,
+    Language.JAPANESE,
+    Language.KOREAN,
+    Language.VIETNAMESE,
+    Language.INDONESIAN,
+    Language.TAGALOG,
 ]
 
 
 class LanguageChecker:
+    """Decides whether a text is English, the only language the text model was trained on."""
+
     def __init__(self):
+        """Build the detector. It takes a moment, so the server builds one at startup."""
         self.detector = LanguageDetectorBuilder.from_languages(*LANGUAGES).build()
 
     def is_english(self, text: str) -> bool:
+        """True when English is the most likely language, with enough confidence."""
         confidences = self.detector.compute_language_confidence_values(text)
         if not confidences:
             return False

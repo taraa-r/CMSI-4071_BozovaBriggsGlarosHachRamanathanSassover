@@ -30,24 +30,29 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+from label_styles import CLIP_MODEL, CLIP_REVISION
 from PIL import Image, ImageFilter
 from transformers import CLIPModel, CLIPProcessor
-
-from label_styles import CLIP_MODEL, CLIP_REVISION
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "image"
 SEED = 42
 
 # Each applied with probability 0.5, independently, to both real and AI images
 # (the blur + JPEG recipe from Wang et al. 2020, "CNN-generated images are surprisingly easy to spot").
-AUGMENT = {"blur_probability": 0.5, "blur_sigma": (0.1, 3.0),
-           "jpeg_probability": 0.5, "jpeg_quality": (30, 95)}
+AUGMENT = {
+    "blur_probability": 0.5,
+    "blur_sigma": (0.1, 3.0),
+    "jpeg_probability": 0.5,
+    "jpeg_quality": (30, 95),
+}
 
 
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
-    parser.add_argument("--views", type=int, default=3, help="versions per train image: 1 clean + augmented")
+    parser.add_argument(
+        "--views", type=int, default=3, help="versions per train image: 1 clean + augmented"
+    )
     parser.add_argument("--batch-size", type=int, default=128)
     return parser.parse_args()
 
@@ -69,19 +74,23 @@ def encode(images: list[Image.Image], model, processor, device) -> np.ndarray:
     return features.float().cpu().numpy().astype(np.float16)
 
 
-def extract(df: pd.DataFrame, views: int, split: str, model, processor, device, batch_size: int) -> np.ndarray:
+def extract(
+    df: pd.DataFrame, views: int, split: str, model, processor, device, batch_size: int
+) -> np.ndarray:
     out = np.zeros((len(df), views, 512), dtype=np.float16)
     for view in range(views):
         print(f"  {split}, version {view + 1} of {views} ({'clean' if view == 0 else 'augmented'})")
         for start in range(0, len(df), batch_size):
             batch = []
-            for sha, data in zip(df["image_sha256"].iloc[start:start + batch_size],
-                                 df["image"].iloc[start:start + batch_size]):
+            for sha, data in zip(
+                df["image_sha256"].iloc[start : start + batch_size],
+                df["image"].iloc[start : start + batch_size],
+            ):
                 image = Image.open(io.BytesIO(data)).convert("RGB")
                 if view > 0:  # seeded per image and version, so reruns give the same features
                     image = augment(image, random.Random(f"{SEED}-{sha}-{view}"))
                 batch.append(image)
-            out[start:start + len(batch), view] = encode(batch, model, processor, device)
+            out[start : start + len(batch), view] = encode(batch, model, processor, device)
             print(f"\r    {min(start + batch_size, len(df)):,} / {len(df):,}", end="")
         print()
     return out
@@ -106,15 +115,29 @@ def main():
         df = pd.concat(pd.read_parquet(f) for f in files).reset_index(drop=True)
         df = df.merge(styles[styles["split"] == split].drop(columns="split"), on="row_id")
         df = df[df["keep"]].reset_index(drop=True)
-        print(f"\n=== {split}: {len(df):,} images (real {(df.label == 0).sum():,} | AI {(df.label == 1).sum():,}) ===")
+        print(
+            f"\n=== {split}: {len(df):,} images (real {(df.label == 0).sum():,} | AI {(df.label == 1).sum():,}) ==="
+        )
         features = extract(df, views, split, model, processor, device, args.batch_size)
         np.save(out_dir / f"{split}.npy", features)
         df["kb"] = df["image"].map(len) / 1024
-        df[["row_id", "label", "model", "style", "kb"]].to_parquet(out_dir / f"{split}.parquet", index=False)
+        df[["row_id", "label", "model", "style", "kb"]].to_parquet(
+            out_dir / f"{split}.parquet", index=False
+        )
 
-    (out_dir / "settings.json").write_text(json.dumps({
-        "clip_model": CLIP_MODEL, "clip_revision": CLIP_REVISION, "feature": "get_image_features (512, projected)",
-        "train_views": args.views, "augment": AUGMENT, "seed": SEED}, indent=2))
+    (out_dir / "settings.json").write_text(
+        json.dumps(
+            {
+                "clip_model": CLIP_MODEL,
+                "clip_revision": CLIP_REVISION,
+                "feature": "get_image_features (512, projected)",
+                "train_views": args.views,
+                "augment": AUGMENT,
+                "seed": SEED,
+            },
+            indent=2,
+        )
+    )
     print(f"\nSaved to {out_dir}. Next: .venv/bin/python image/train_clip.py")
 
 

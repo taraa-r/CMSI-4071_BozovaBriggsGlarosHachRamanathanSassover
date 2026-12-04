@@ -38,19 +38,37 @@ BASE_MODEL_REVISIONS = {
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="distilbert/distilroberta-base",
-                        help="Base model from DATASETS.md (or FacebookAI/roberta-base to compare)")
+    parser.add_argument(
+        "--model",
+        default="distilbert/distilroberta-base",
+        help="Base model from DATASETS.md (or FacebookAI/roberta-base to compare)",
+    )
     parser.add_argument("--epochs", type=float, default=2)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--learning-rate", type=float, default=2e-5)
-    parser.add_argument("--max-length", type=int, default=512,
-                        help="Tokens per text; longer texts are cut off for the model")
-    parser.add_argument("--limit", type=int, default=None,
-                        help="Use only this many train and validation rows (for quick tests)")
-    parser.add_argument("--label-smoothing", type=float, default=0.1,
-                        help="Train toward 95/5 instead of 100/0 so scores don't pile up at 0.999+ (0 = off)")
-    parser.add_argument("--revision", default=None,
-                        help="Hugging Face commit of the base model (default: the pinned one in BASE_MODEL_REVISIONS)")
+    parser.add_argument(
+        "--max-length",
+        type=int,
+        default=512,
+        help="Tokens per text; longer texts are cut off for the model",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Use only this many train and validation rows (for quick tests)",
+    )
+    parser.add_argument(
+        "--label-smoothing",
+        type=float,
+        default=0.1,
+        help="Train toward 95/5 instead of 100/0 so scores don't pile up at 0.999+ (0 = off)",
+    )
+    parser.add_argument(
+        "--revision",
+        default=None,
+        help="Hugging Face commit of the base model (default: the pinned one in BASE_MODEL_REVISIONS)",
+    )
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
@@ -81,18 +99,25 @@ def main():
         run_name += f"-limit{args.limit}"
     out_dir = MODELS_DIR / run_name
 
-    data = load_dataset("json", data_files={
-        "train": str(DATA_DIR / "train.jsonl"),
-        "validation": str(DATA_DIR / "validation.jsonl"),
-    })
+    data = load_dataset(
+        "json",
+        data_files={
+            "train": str(DATA_DIR / "train.jsonl"),
+            "validation": str(DATA_DIR / "validation.jsonl"),
+        },
+    )
     if args.limit:
         for split in data:
-            data[split] = data[split].shuffle(seed=args.seed).select(range(min(args.limit, len(data[split]))))
+            data[split] = (
+                data[split].shuffle(seed=args.seed).select(range(min(args.limit, len(data[split]))))
+            )
 
     revision = args.revision or BASE_MODEL_REVISIONS.get(args.model)
     if revision is None:
-        print(f"WARNING: no pinned revision for {args.model}; using the latest version. "
-              "Add it to BASE_MODEL_REVISIONS or pass --revision so the run can be reproduced.")
+        print(
+            f"WARNING: no pinned revision for {args.model}; using the latest version. "
+            "Add it to BASE_MODEL_REVISIONS or pass --revision so the run can be reproduced."
+        )
     tokenizer = AutoTokenizer.from_pretrained(args.model, revision=revision)
     data = data.map(
         lambda batch: tokenizer(batch["text"], truncation=True, max_length=args.max_length),
@@ -108,8 +133,13 @@ def main():
         label2id={name: i for i, name in LABELS.items()},
     )
 
-    device = "cuda (GPU)" if torch.cuda.is_available() else \
-        "mps (Apple GPU)" if torch.backends.mps.is_available() else "cpu"
+    device = (
+        "cuda (GPU)"
+        if torch.cuda.is_available()
+        else "mps (Apple GPU)"
+        if torch.backends.mps.is_available()
+        else "cpu"
+    )
     print(f"Training {args.model} on {len(data['train']):,} texts using {device}")
 
     trainer = Trainer(
@@ -151,8 +181,11 @@ def main():
         "base_model": args.model,
         "base_model_revision": revision or "latest (not pinned)",
         "dataset": "yaful/MAGE (see data/text/manifest.json)",
-        "dataset_revision": json.loads((DATA_DIR / "manifest.json").read_text()).get("dataset_revision", "not recorded")
-        if (DATA_DIR / "manifest.json").exists() else "not recorded",
+        "dataset_revision": json.loads((DATA_DIR / "manifest.json").read_text()).get(
+            "dataset_revision", "not recorded"
+        )
+        if (DATA_DIR / "manifest.json").exists()
+        else "not recorded",
         "trained": datetime.now().isoformat(timespec="seconds"),
         "device": device,
         "settings": vars(args),
@@ -165,8 +198,10 @@ def main():
     (out_dir / "metrics.json").write_text(json.dumps(record, indent=2))
 
     m = record["validation_metrics_at_0.5"]
-    print(f"\nValidation (cutoff 0.5): F1 {m['f1']:.3f} | accuracy {m['accuracy']:.3f} | "
-          f"false-positive rate {m['false_positive_rate']:.3f}")
+    print(
+        f"\nValidation (cutoff 0.5): F1 {m['f1']:.3f} | accuracy {m['accuracy']:.3f} | "
+        f"false-positive rate {m['false_positive_rate']:.3f}"
+    )
     print(f"Saved to {out_dir}")
 
 

@@ -1,3 +1,7 @@
+// First-run tutorial and the one-time upload notice ("Before the first scan").
+// Whether the user has finished each is saved in Chrome sync storage.
+
+/** chrome.storage.sync keys. */
 export const ONBOARDING_KEY = "realeye_tutorial_completed";
 export const UPLOAD_NOTICE_KEY = "realeye_upload_notice_acknowledged";
 
@@ -6,6 +10,7 @@ export type OnboardingSettings = {
   uploadNoticeAcknowledged: boolean;
 };
 
+/** The tutorial pages, in order. */
 export const TUTORIAL_STEPS = [
   {
     title: "Welcome to RealEye",
@@ -33,6 +38,7 @@ export function shouldShowUploadNotice(settings: OnboardingSettings): boolean {
   return !settings.uploadNoticeAcknowledged;
 }
 
+/** Read both settings. Outside Chrome (in tests) both are false. */
 export async function readOnboardingSettings(): Promise<OnboardingSettings> {
   if (typeof chrome === "undefined" || !chrome.storage?.sync) {
     return { onboardingCompleted: false, uploadNoticeAcknowledged: false };
@@ -54,12 +60,4 @@ export async function setUploadNoticeAcknowledged(): Promise<void> {
   if (typeof chrome !== "undefined" && chrome.storage?.sync) {
     await chrome.storage.sync.set({ [UPLOAD_NOTICE_KEY]: true });
   }
-}
-
-export function scanMayBegin(settings: OnboardingSettings, consentAccepted: boolean): boolean {
-  return consentAccepted || settings.uploadNoticeAcknowledged;
-}
-
-export function shouldStartPendingMode(pendingMode: "screen" | "selected", consentAccepted: boolean): "screen" | "selected" | null {
-  return consentAccepted ? pendingMode : null;
 }

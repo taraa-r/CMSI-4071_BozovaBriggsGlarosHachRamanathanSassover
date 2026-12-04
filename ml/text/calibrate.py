@@ -29,7 +29,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-
 from analyze_errors import margins
 from mage import domain
 
@@ -39,14 +38,24 @@ SEED = 42
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model-dir", required=True, help="Folder with the saved model (from train_text.py)")
+    parser.add_argument(
+        "--model-dir", required=True, help="Folder with the saved model (from train_text.py)"
+    )
     parser.add_argument("--data", default=str(DATA_DIR / "validation.jsonl"))
-    parser.add_argument("--target-fpr", type=float, default=0.05,
-                        help="Highest share of human texts allowed to be called AI (SRS limit is 0.10; "
-                             "aiming lower leaves room for the test set to come out worse)")
+    parser.add_argument(
+        "--target-fpr",
+        type=float,
+        default=0.05,
+        help="Highest share of human texts allowed to be called AI (SRS limit is 0.10; "
+        "aiming lower leaves room for the test set to come out worse)",
+    )
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--max-length", type=int, default=512, help="Use the same value as in training")
-    parser.add_argument("--limit", type=int, default=None, help="Only use this many rows (for quick tests)")
+    parser.add_argument(
+        "--max-length", type=int, default=512, help="Use the same value as in training"
+    )
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Only use this many rows (for quick tests)"
+    )
     return parser.parse_args()
 
 
@@ -93,14 +102,19 @@ def fit_platt(m, y):
 def calibration_bins(p, y, n_bins=10):
     """Group texts by AI score (0-10%, 10-20%, ...). For each group: average score vs share actually AI."""
     which = np.minimum((p * n_bins).astype(int), n_bins - 1)
-    return [(int(b), float(p[which == b].mean()), float(y[which == b].mean()), int((which == b).sum()))
-            for b in range(n_bins) if (which == b).any()]
+    return [
+        (int(b), float(p[which == b].mean()), float(y[which == b].mean()), int((which == b).sum()))
+        for b in range(n_bins)
+        if (which == b).any()
+    ]
 
 
 def ece(p, y, n_bins=10):
     """Expected calibration error: average gap between the score and how often it's AI, weighted by group size.
     0 = perfectly honest scores. 0.15 = scores are off by 15 percentage points on average."""
-    return sum(abs(avg_p - frac_ai) * n for _, avg_p, frac_ai, n in calibration_bins(p, y, n_bins)) / len(p)
+    return sum(
+        abs(avg_p - frac_ai) * n for _, avg_p, frac_ai, n in calibration_bins(p, y, n_bins)
+    ) / len(p)
 
 
 def choose_cutoff(p, y, target_fpr):
@@ -109,7 +123,8 @@ def choose_cutoff(p, y, target_fpr):
     allowed = int(np.floor(target_fpr * len(human)))  # how many humans may be flagged
     if allowed >= len(human):
         return 0.0
-    return float(np.nextafter(human[allowed], 1.0))  # just above the first human that must not be flagged
+    # Just above the first human that must not be flagged
+    return float(np.nextafter(human[allowed], 1.0))
 
 
 def metrics(p, y, cutoff):
@@ -139,17 +154,25 @@ def print_bins_table(columns, y):
 def save_chart(path, curves, title):
     try:
         import matplotlib
+
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
         print("(matplotlib not installed, skipping reliability.png)")
         return
     fig, ax = plt.subplots(figsize=(5.5, 5.5))
-    ax.plot([0, 1], [0, 1], color="#999", linestyle="--", linewidth=1, label="Perfectly honest scores")
+    ax.plot(
+        [0, 1], [0, 1], color="#999", linestyle="--", linewidth=1, label="Perfectly honest scores"
+    )
     for (label, bins), color in zip(curves.items(), ["#d1495b", "#edae49", "#2e86ab"]):
         ax.plot([b[1] for b in bins], [b[2] for b in bins], marker="o", color=color, label=label)
-    ax.set(xlim=(0, 1), ylim=(0, 1), xlabel="Model's AI score (average in each group)",
-           ylabel="Share of those texts that are actually AI", title=title)
+    ax.set(
+        xlim=(0, 1),
+        ylim=(0, 1),
+        xlabel="Model's AI score (average in each group)",
+        ylabel="Share of those texts that are actually AI",
+        title=title,
+    )
     ax.legend(loc="upper left")
     ax.grid(alpha=0.3)
     fig.tight_layout()
@@ -178,11 +201,15 @@ def main():
     a, b = fit_platt(m_a, y_a)
     raw_b, temp_b, platt_b = sigmoid(m_b), sigmoid(m_b / t), sigmoid(a * m_b + b)
     print("\n=== 1. Calibration (fitted on half A, measured on half B) ===")
-    print(f"Platt scaling: a = {a:.3f} (stretch; < 1 squeezes, > 1 spreads), "
-          f"b = {b:.3f} (shift; < 0 toward human, > 0 toward AI)")
+    print(
+        f"Platt scaling: a = {a:.3f} (stretch; < 1 squeezes, > 1 spreads), "
+        f"b = {b:.3f} (shift; < 0 toward human, > 0 toward AI)"
+    )
     if not 0 < a < 20:
-        print("WARNING: a is outside the expected range (0-20). Check the model scored the texts properly "
-              "(e.g. that every text didn't get nearly the same score).")
+        print(
+            "WARNING: a is outside the expected range (0-20). Check the model scored the texts properly "
+            "(e.g. that every text didn't get nearly the same score)."
+        )
     print(f"Temperature scaling, for comparison: T = {t:.3f}")
     print(f"\n{'':<22}{'ECE':>8}{'Loss':>10}")
     for name, p in [("Raw scores", raw_b), ("Temperature", temp_b), ("Platt (used)", platt_b)]:
@@ -194,19 +221,25 @@ def main():
     cutoff = choose_cutoff(platt_b, y_b, args.target_fpr)
     raw_cutoff = float(sigmoid((logit(cutoff) - b) / a)) if 0 < cutoff < 1 else cutoff
     print(f"\n=== 2. Cutoff for <= {args.target_fpr:.0%} false positives (chosen on half B) ===")
-    print(f"Calibrated cutoff: {cutoff:.4f}   (same as raw score {raw_cutoff:.4f} before calibration)")
+    print(
+        f"Calibrated cutoff: {cutoff:.4f}   (same as raw score {raw_cutoff:.4f} before calibration)"
+    )
 
     # 3. Check the cutoff on A, which played no part in choosing it.
     platt_a = sigmoid(a * m_a + b)
     check = metrics(platt_a, y_a, cutoff)
     print("\n=== 3. Check on half A (not used to choose the cutoff) ===")
-    print(f"F1 {check['f1']:.3f} | false-positive rate {check['false_positive_rate']:.1%} | "
-          f"recall {check['recall']:.1%} | precision {check['precision']:.1%} | accuracy {check['accuracy']:.1%}")
+    print(
+        f"F1 {check['f1']:.3f} | false-positive rate {check['false_positive_rate']:.1%} | "
+        f"recall {check['recall']:.1%} | precision {check['precision']:.1%} | accuracy {check['accuracy']:.1%}"
+    )
     print("Targets: F1 >= 0.75 and false-positive rate <= 10% (SRS 5.4.8, 5.4.20)")
 
     print("\nHumans flagged as AI on half A, by writing type:")
     flagged = (platt_a >= cutoff) & (y_a == 0)
-    by_type = pd.DataFrame({"domain": half_a["domain"].to_numpy(), "human": y_a == 0, "flagged": flagged})
+    by_type = pd.DataFrame(
+        {"domain": half_a["domain"].to_numpy(), "human": y_a == 0, "flagged": flagged}
+    )
     for name, g in by_type[by_type["human"]].groupby("domain"):
         print(f"  {name:<8} {g['flagged'].mean():>5.0%}  ({g['flagged'].sum()} of {len(g)})")
 
@@ -214,8 +247,10 @@ def main():
     for target in (0.10, 0.07, 0.05, 0.03):
         c = choose_cutoff(platt_b, y_b, target)
         r = metrics(platt_a, y_a, c)
-        print(f"  target {target:>4.0%}: cutoff {c:.4f} -> F1 {r['f1']:.3f}, "
-              f"false positives {r['false_positive_rate']:.1%}, recall {r['recall']:.1%}")
+        print(
+            f"  target {target:>4.0%}: cutoff {c:.4f} -> F1 {r['f1']:.3f}, "
+            f"false positives {r['false_positive_rate']:.1%}, recall {r['recall']:.1%}"
+        )
 
     # 4. Save.
     model_dir = Path(args.model_dir)
@@ -228,21 +263,33 @@ def main():
         "cutoff": cutoff,
         "target_false_positive_rate": args.target_fpr,
         "how_to_use": "margin = logit[1] - logit[0]; ai_score = 1 / (1 + exp(-(a * margin + b))); "
-                      "label AI if ai_score >= cutoff",
+        "label AI if ai_score >= cutoff",
         "raw_score_equivalent_of_cutoff": raw_cutoff,
         "temperature_for_comparison": t,
         "validation_rows": len(df),
         "split": "validation halved by label and writing type (seed 42): calibration fit on A, cutoff chosen on B",
-        "ece_on_half_b": {"raw": ece(raw_b, y_b), "temperature": ece(temp_b, y_b), "platt": ece(platt_b, y_b)},
-        "loss_on_half_b": {"raw": nll(raw_b, y_b), "temperature": nll(temp_b, y_b), "platt": nll(platt_b, y_b)},
+        "ece_on_half_b": {
+            "raw": ece(raw_b, y_b),
+            "temperature": ece(temp_b, y_b),
+            "platt": ece(platt_b, y_b),
+        },
+        "loss_on_half_b": {
+            "raw": nll(raw_b, y_b),
+            "temperature": nll(temp_b, y_b),
+            "platt": nll(platt_b, y_b),
+        },
         "metrics_on_half_a_at_cutoff": check,
     }
     (model_dir / "calibration.json").write_text(json.dumps(record, indent=2))
-    save_chart(model_dir / "reliability.png",
-               {"Raw scores": calibration_bins(raw_b, y_b),
-                f"Temperature (T = {t:.2f})": calibration_bins(temp_b, y_b),
-                f"Platt (a = {a:.2f}, b = {b:.2f})": calibration_bins(platt_b, y_b)},
-               "Reliability on validation half B")
+    save_chart(
+        model_dir / "reliability.png",
+        {
+            "Raw scores": calibration_bins(raw_b, y_b),
+            f"Temperature (T = {t:.2f})": calibration_bins(temp_b, y_b),
+            f"Platt (a = {a:.2f}, b = {b:.2f})": calibration_bins(platt_b, y_b),
+        },
+        "Reliability on validation half B",
+    )
     print(f"\nSaved {model_dir / 'calibration.json'} and reliability.png")
     print("Next: one final run on the test set with this calibration and cutoff.")
 

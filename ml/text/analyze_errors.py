@@ -18,22 +18,32 @@ from pathlib import Path
 
 import pandas as pd
 import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
 from mage import domain
+from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "text"
 
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model-dir", required=True, help="Folder with the saved model (from train_text.py)")
+    parser.add_argument(
+        "--model-dir", required=True, help="Folder with the saved model (from train_text.py)"
+    )
     parser.add_argument("--data", default=str(DATA_DIR / "validation.jsonl"))
-    parser.add_argument("--thresholds", type=float, nargs="+", default=[0.5, 0.999],
-                        help="Cutoffs to compare (score >= cutoff means 'AI')")
+    parser.add_argument(
+        "--thresholds",
+        type=float,
+        nargs="+",
+        default=[0.5, 0.999],
+        help="Cutoffs to compare (score >= cutoff means 'AI')",
+    )
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--max-length", type=int, default=512, help="Use the same value as in training")
-    parser.add_argument("--limit", type=int, default=None, help="Only score this many rows (for quick tests)")
+    parser.add_argument(
+        "--max-length", type=int, default=512, help="Use the same value as in training"
+    )
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Only score this many rows (for quick tests)"
+    )
     return parser.parse_args()
 
 
@@ -43,15 +53,26 @@ def margins(texts, model_dir, batch_size, max_length):
     Positive leans AI, negative leans human. The AI score is sigmoid(margin), which equals
     the softmax probability of label 1. calibrate.py divides this by a temperature first.
     """
-    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    device = (
+        "cuda"
+        if torch.cuda.is_available()
+        else "mps"
+        if torch.backends.mps.is_available()
+        else "cpu"
+    )
     tokenizer = AutoTokenizer.from_pretrained(model_dir)
     model = AutoModelForSequenceClassification.from_pretrained(model_dir).to(device).eval()
     print(f"Scoring {len(texts):,} texts on {device}...")
 
     out = []
     for start in range(0, len(texts), batch_size):
-        batch = tokenizer(texts[start:start + batch_size], truncation=True, max_length=max_length,
-                          padding=True, return_tensors="pt").to(device)
+        batch = tokenizer(
+            texts[start : start + batch_size],
+            truncation=True,
+            max_length=max_length,
+            padding=True,
+            return_tensors="pt",
+        ).to(device)
         with torch.no_grad(), torch.autocast(device_type="cuda", enabled=device == "cuda"):
             logits = model(**batch).logits.float()
         out += (logits[:, 1] - logits[:, 0]).tolist()
@@ -75,7 +96,9 @@ def print_by_domain(df, thresholds):
         for t in thresholds:
             row[f"humans flagged @{t}"] = f"{(h['score'] >= t).mean():.0%}" if len(h) else "-"
         row["AI texts"] = len(a)
-        row[f"AI missed @{thresholds[0]}"] = f"{(a['score'] < thresholds[0]).mean():.0%}" if len(a) else "-"
+        row[f"AI missed @{thresholds[0]}"] = (
+            f"{(a['score'] < thresholds[0]).mean():.0%}" if len(a) else "-"
+        )
         rows.append(row)
     table = pd.DataFrame(rows)
     flagged = human[human["score"] >= thresholds[0]]
@@ -86,7 +109,8 @@ def print_by_domain(df, thresholds):
 
 def print_overconfidence(df, cutoff):
     wrong = df[(df["score"] >= cutoff) != (df["label"] == 1)]
-    confidence = wrong["score"].where(wrong["label"] == 0, 1 - wrong["score"])  # confidence in the wrong answer
+    # Confidence in the wrong answer
+    confidence = wrong["score"].where(wrong["label"] == 0, 1 - wrong["score"])
     print(f"Wrong answers at cutoff {cutoff}: {len(wrong):,} of {len(df):,}")
     for level in (0.9, 0.99, 0.999):
         print(f"  ...made with over {level:.1%} confidence: {(confidence > level).mean():.0%}")
@@ -101,13 +125,19 @@ def print_loss_history(model_dir):
         history = json.loads(states[-1].read_text())["log_history"]
     else:
         print("No loss history saved (models trained before Oct 29 didn't keep it).")
-        print("Look for the per-epoch 'eval_loss' lines in the Colab output from the training run instead.")
+        print(
+            "Look for the per-epoch 'eval_loss' lines in the Colab output from the training run instead."
+        )
         return
     for entry in history:
         if "eval_loss" in entry:
-            print(f"  epoch {entry['epoch']:.0f}: validation loss {entry['eval_loss']:.4f}"
-                  + (f", F1 {entry['eval_f1']:.3f}" if "eval_f1" in entry else ""))
-    print("If validation loss went up from epoch 1 to 2, the second epoch made the model more overconfident.")
+            print(
+                f"  epoch {entry['epoch']:.0f}: validation loss {entry['eval_loss']:.4f}"
+                + (f", F1 {entry['eval_f1']:.3f}" if "eval_f1" in entry else "")
+            )
+    print(
+        "If validation loss went up from epoch 1 to 2, the second epoch made the model more overconfident."
+    )
 
 
 def main():
@@ -133,7 +163,9 @@ def main():
     print_loss_history(args.model_dir)
 
     out = Path(args.model_dir) / "validation_scores.csv"
-    df.sort_values("score", ascending=False)[["score", "label", "domain", "src", "text"]].to_csv(out, index=False)
+    df.sort_values("score", ascending=False)[["score", "label", "domain", "src", "text"]].to_csv(
+        out, index=False
+    )
     print(f"\nSaved all scores to {out}  (label 0 = human, 1 = AI)")
 
 

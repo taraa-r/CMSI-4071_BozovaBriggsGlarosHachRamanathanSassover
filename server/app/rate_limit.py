@@ -1,4 +1,3 @@
-
 """Per-IP rate limiting for the RealEye API."""
 
 import math
@@ -9,6 +8,7 @@ from collections import defaultdict, deque
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+# SRS 5.3.3.73: at most 60 requests per minute from one IP address.
 MAX_REQUESTS = 60
 WINDOW_SECONDS = 60
 
@@ -24,11 +24,7 @@ def check_rate_limit(request: Request):
 
     Returns None if allowed, otherwise an HTTP 429 response.
     """
-    client_ip = (
-        request.client.host
-        if request.client is not None
-        else "unknown"
-    )
+    client_ip = request.client.host if request.client is not None else "unknown"
 
     now = time.monotonic()
 
@@ -45,9 +41,7 @@ def check_rate_limit(request: Request):
         if len(history) >= MAX_REQUESTS:
             retry_after = max(
                 1,
-                math.ceil(
-                    WINDOW_SECONDS - (now - history[0])
-                ),
+                math.ceil(WINDOW_SECONDS - (now - history[0])),
             )
 
             return JSONResponse(
@@ -58,9 +52,7 @@ def check_rate_limit(request: Request):
                 content={
                     "error": {
                         "code": "rate_limit_exceeded",
-                        "message": (
-                            "Too many requests. Please try again later."
-                        ),
+                        "message": ("Too many requests. Please try again later."),
                     }
                 },
             )
