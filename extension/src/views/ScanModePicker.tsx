@@ -3,12 +3,14 @@
 import type { ReactNode, RefObject } from "react";
 import { POPUP_MODE_COPY } from "../accessibility";
 import type { ScanMode } from "../popupTypes";
+import type { ScanChoice } from "../scan";
 
 interface Props {
   scanMode: ScanMode;
   onSelectMode: (mode: ScanMode) => void;
-  onStartScan: () => void;
-  headingRef: RefObject<HTMLHeadingElement>;
+  onStartScan: (choice: ScanChoice) => void;
+  disabled: boolean;
+  headingRef?: RefObject<HTMLHeadingElement>;
 }
 
 /**
@@ -20,7 +22,7 @@ interface Props {
  * @param props.headingRef Gets the view's heading, which Popup focuses.
  * @returns The home card.
  */
-export default function ScanModePicker({ scanMode, onSelectMode, onStartScan, headingRef }: Props) {
+export default function ScanModePicker({ scanMode, onSelectMode, onStartScan, disabled, headingRef }: Props) {
   return (
     <div className="hero-card">
       <h2 ref={headingRef} tabIndex={-1}>
@@ -43,9 +45,14 @@ export default function ScanModePicker({ scanMode, onSelectMode, onStartScan, he
         </ModeOption>
       </div>
 
-      <button type="button" className="action-button" onClick={onStartScan}>
-        Start scan
-      </button>
+      <div className="scan-actions">
+        <button type="button" className="action-button" disabled={disabled} onClick={() => onStartScan("text")}>
+          Scan text
+        </button>
+        <button type="button" className="secondary-button" disabled={disabled} onClick={() => onStartScan("text_and_images")}>
+          Scan with images
+        </button>
+      </div>
     </div>
   );
 }

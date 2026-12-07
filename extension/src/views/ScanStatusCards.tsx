@@ -7,14 +7,17 @@ import { SHIELD_PATH } from "./shieldPath";
  *
  * @returns The card element.
  */
-export function ScanningCard() {
+export function ScanningCard({ onCancel }: { onCancel: () => void }) {
   return (
     <div className="scanning-card">
-      <div className="status-row">
+      <div className="status-row" role="status">
         <div className="spinner" aria-hidden="true" />
         <p className="status-copy">Scanning in progress...</p>
       </div>
       <p className="microcopy">This may take a few moments. Please don't close the popup or navigate away.</p>
+      <button type="button" className="secondary-button" onClick={onCancel}>
+        Cancel scan
+      </button>
     </div>
   );
 }

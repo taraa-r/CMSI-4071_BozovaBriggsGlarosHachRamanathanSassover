@@ -4,11 +4,11 @@
 export const POPUP_MODE_COPY = {
   screen: {
     title: "Screen Scan",
-    description: "Analyze text visible on this page.",
+    description: "Check visible text and optionally images.",
   },
   selected: {
     title: "Selected Content",
-    description: "Analyze only the text you select.",
+    description: "Check only the content you select.",
   },
 } as const;
 
@@ -17,16 +17,17 @@ export const HELP_STEPS = [
   "Open a webpage you want to check.",
   "Click the RealEye extension icon.",
   "Choose Screen Scan or Selected Content.",
-  "Wait while RealEye analyzes the content.",
-  "Review the results and Possible AI warnings.",
+  "Choose Scan text or Scan with images. Image analysis asks for permission each time.",
+  "Review the results and any warnings.",
   "Select Open Explanation for more details.",
   "Dismiss warnings or close the results when finished.",
 ] as const;
 
 /** What each result label means, shown in the Help view. */
 export const RESULT_MEANINGS = {
-  possibleAi: "Possible AI indicates a warning result that matched a configured AI signal.",
-  noAi: "No AI signs found means no configured warning signal was triggered.",
-  inconclusive: "Inconclusive means the available checks did not produce a strong enough result.",
-  skipped: "Skipped means the text was outside the required 200–5000 character range and was not sent to the backend.",
+  possibleAi: "A check found a possible sign of AI generation.",
+  strongAi: "The text model found stronger signs of AI generation. Results can be wrong.",
+  noAi: "The completed checks found no warning signs. AI-generated content can still receive this result.",
+  unavailable: "RealEye could not complete a check or assess this item.",
+  skipped: "Text outside the 200–5,000 character range is skipped.",
 } as const;

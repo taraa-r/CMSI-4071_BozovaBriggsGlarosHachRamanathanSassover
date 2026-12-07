@@ -10,7 +10,7 @@
 // them. Each helper is short.
 //
 // Screen Scan uses extractVisibleTextBlocks and Selected Content uses extractSelectedTextBlocks.
-// applyRealEyeHighlights and clearRealEyeHighlights draw and remove the "Possible AI" outlines.
+// applyRealEyeHighlights draws and removes webpage warning outlines.
 // Text only for now; images are not extracted yet.
 
 /** One piece of page text found by a scan. `id` is also set on the element as data-realeye-element-id. */
@@ -93,45 +93,13 @@ export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   return [block];
 }
 
-/**
- * Remove every RealEye outline, label and explanation box from the page.
- *
- * Side effect: changes the page. Outlined elements get back the outline and box shadow they had
- * before RealEye drew on them.
- */
-export function clearRealEyeHighlights(): void {
-  // Remove the overlays and explanation boxes RealEye added.
-  document
-    .querySelectorAll('[data-realeye-overlay="true"], [data-realeye-explanation="true"]')
-    .forEach((node) => node.remove());
-  // Restore the original outline and box shadow of every marked element.
-  document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
-    if (!(node instanceof HTMLElement)) return;
-    const originalOutline = node.getAttribute("data-realeye-original-outline") ?? "";
-    const originalBoxShadow = node.getAttribute("data-realeye-original-box-shadow") ?? "";
-    node.style.outline = originalOutline;
-    node.style.boxShadow = originalBoxShadow;
-  });
-}
-
-/**
- * Outline each "warning" item on the page and add its Possible AI label with Open Explanation and
- * Dismiss buttons. Earlier RealEye outlines are removed first, so calling it again doesn't
- * duplicate them.
- *
- * Side effect: changes the page (outlines, overlays, and explanation boxes when a button is
- * clicked). Each outlined element's original outline and box shadow are saved in data attributes.
- *
- * @param highlights The results of the current results page. Each is matched to its element by
- *   domMarkerId (or item_id); only "warning" results are drawn.
- */
+/** Replace inline warnings for the current results page, or clear them with an empty list. */
 export function applyRealEyeHighlights(
   highlights: Array<{
-    domMarkerId?: string;
+    domMarkerId: string;
     item_id: string;
-    overall_state: string;
-    text?: string;
-    explanation?: string;
+    appearance: { label: string; icon: string; color: string; background: string };
+    explanation: string;
   }>,
 ): void {
   type Highlight = (typeof highlights)[number];
@@ -142,26 +110,26 @@ export function applyRealEyeHighlights(
   // Overlays and explanation boxes sit above everything on the page.
   const OVERLAY_Z_INDEX = "2147483647";
   const EXPLANATION_Z_INDEX = "2147483648";
-  const OUTLINE_GLOW = "0 0 0 6px rgba(243, 163, 58, 0.18)";
+  const page = window as Window & { realEyeHighlightListeners?: AbortController };
+  page.realEyeHighlightListeners?.abort();
+  const listeners = new AbortController();
+  page.realEyeHighlightListeners = listeners;
 
   const LABEL_STYLE: Partial<CSSStyleDeclaration> = {
     position: "absolute",
     left: "6px",
-    top: "-20px",
+    top: "4px",
     padding: "4px 8px",
     borderRadius: "999px",
-    background: "#d76d22",
-    color: "#ffffff",
-    fontSize: "10px",
+    fontSize: "13px",
     fontWeight: "700",
     letterSpacing: "0.04em",
-    textTransform: "uppercase",
     whiteSpace: "nowrap",
   };
   const ACTIONS_STYLE: Partial<CSSStyleDeclaration> = {
     position: "absolute",
     left: "6px",
-    top: "calc(100% + 6px)",
+    top: "34px",
     display: "flex",
     gap: "6px",
     flexWrap: "wrap",
@@ -170,9 +138,10 @@ export function applyRealEyeHighlights(
     background: "#ffffff",
     color: "#17304c",
     border: "1px solid rgba(23, 48, 76, 0.18)",
-    padding: "4px 8px",
+    padding: "6px 8px",
     borderRadius: "999px",
-    fontSize: "10px",
+    fontSize: "13px",
+    minHeight: "32px",
     fontWeight: "700",
     cursor: "pointer",
   };
@@ -189,7 +158,7 @@ export function applyRealEyeHighlights(
     padding: "12px",
     zIndex: EXPLANATION_Z_INDEX,
     color: "#17304c",
-    fontSize: "12px",
+    fontSize: "15px",
     lineHeight: "1.5",
     fontFamily: "Inter, Segoe UI, sans-serif",
   };
@@ -213,52 +182,23 @@ export function applyRealEyeHighlights(
     Object.assign(element.style, styles);
   };
 
-  /**
-   * Same as clearRealEyeHighlights, repeated because this function can't call it (see top of file).
-   */
-  const clearLocalHighlights = (): void => {
-    // Remove the overlays and explanation boxes RealEye added.
-    document
-      .querySelectorAll('[data-realeye-overlay="true"], [data-realeye-explanation="true"]')
-      .forEach((node) => node.remove());
-    // Restore the original outline and box shadow of every marked element.
-    document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
-      if (!(node instanceof HTMLElement)) return;
-      const originalOutline = node.getAttribute("data-realeye-original-outline") ?? "";
-      const originalBoxShadow = node.getAttribute("data-realeye-original-box-shadow") ?? "";
-      node.style.outline = originalOutline;
-      node.style.boxShadow = originalBoxShadow;
-    });
-  };
+  function restoreOutline(node: HTMLElement) {
+    const outline = node.getAttribute("data-realeye-original-outline");
+    if (outline === null) return;
+    node.style.outline = outline;
+    node.style.outlineOffset = node.getAttribute("data-realeye-original-outline-offset") ?? "";
+    node.removeAttribute("data-realeye-original-outline");
+    node.removeAttribute("data-realeye-original-outline-offset");
+  }
 
-  /**
-   * Find the marked page element of each highlight.
-   * @returns Pairs of element and highlight, in page order.
-   */
-  const findMatches = (): Array<{ node: Element; highlight: Highlight }> => {
-    const matches: Array<{ node: Element; highlight: Highlight }> = [];
-    // Look at every element a scan marked and find the highlight that belongs to it.
-    document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
-      const markerId = node.getAttribute("data-realeye-element-id");
-      if (!markerId) return;
+  document
+    .querySelectorAll('[data-realeye-overlay="true"], [data-realeye-explanation="true"]')
+    .forEach((node) => node.remove());
+  document.querySelectorAll("[data-realeye-original-outline]").forEach((node) => {
+    if (node instanceof HTMLElement) restoreOutline(node);
+  });
 
-      const match = highlights.find((item) => item.domMarkerId === markerId || item.item_id === markerId);
-      if (match) matches.push({ node, highlight: match });
-    });
-    return matches;
-  };
-
-  /**
-   * Draw the orange outline on an element, saving its original outline and box shadow first.
-   * @param node The element.
-   */
-  const outlineElement = (node: HTMLElement): void => {
-    node.setAttribute("data-realeye-original-outline", node.style.outline || "");
-    node.setAttribute("data-realeye-original-box-shadow", node.style.boxShadow || "");
-    node.style.outline = "3px solid #d76d22";
-    node.style.outlineOffset = "2px";
-    node.style.boxShadow = `${node.style.boxShadow ? `${node.style.boxShadow}, ` : ""}${OUTLINE_GLOW}`;
-  };
+  const byMarker = new Map(highlights.map((highlight) => [highlight.domMarkerId, highlight]));
 
   /**
    * Create a small rounded button like those on the overlay.
@@ -279,14 +219,14 @@ export function applyRealEyeHighlights(
    * Show the explanation box for a highlight in the bottom-left corner of the page.
    * @param highlight The highlight whose explanation to show.
    */
-  const showExplanation = (highlight: Highlight): void => {
+  const showExplanation = (highlight: Highlight, trigger: HTMLButtonElement): void => {
     const explanation = document.createElement("div");
     setStyles(explanation, EXPLANATION_STYLE);
     explanation.setAttribute("data-realeye-explanation", "true");
     explanation.setAttribute("role", "dialog");
-    explanation.setAttribute("aria-label", "Possible AI explanation");
+    explanation.setAttribute("aria-label", highlight.appearance.label);
     const heading = document.createElement("div");
-    heading.textContent = "AI likelihood warning";
+    heading.textContent = highlight.appearance.label;
     heading.style.fontWeight = "700";
     heading.style.marginBottom = "6px";
     const body = document.createElement("div");
@@ -300,78 +240,91 @@ export function applyRealEyeHighlights(
     dismissBox.type = "button";
     dismissBox.textContent = "Dismiss";
     setStyles(dismissBox, EXPLANATION_DISMISS_STYLE);
-    dismissBox.addEventListener("click", () => explanation.remove());
+    dismissBox.addEventListener("click", () => {
+      explanation.remove();
+      trigger.focus();
+    });
     explanation.appendChild(dismissBox);
     document.body.appendChild(explanation);
+    dismissBox.focus();
   };
 
-  /**
-   * Remove one highlight: its overlay, any open explanation boxes, and its element's outline.
-   * @param node The outlined element.
-   * @param overlay Its overlay.
-   */
-  const dismissHighlight = (node: Element, overlay: HTMLElement): void => {
-    overlay.remove();
-    document.querySelectorAll(`[data-realeye-explanation="true"]`).forEach((panel) => panel.remove());
-    // Give the element back its original outline and box shadow.
-    if (node instanceof HTMLElement) {
-      node.style.outline = node.getAttribute("data-realeye-original-outline") ?? "";
-      node.style.outlineOffset = "";
-      node.style.boxShadow = node.getAttribute("data-realeye-original-box-shadow") ?? "";
-    }
-  };
-
-  /**
-   * Outline one element and add its overlay with the label and buttons.
-   * @param node The element.
-   * @param highlight Its highlight.
-   */
-  const drawHighlight = (node: Element, highlight: Highlight): void => {
-    const rect = node.getBoundingClientRect();
-    if (!rect) return;
-
-    if (node instanceof HTMLElement) outlineElement(node);
+  function drawHighlight(node: HTMLElement, highlight: Highlight) {
+    const { color, background, label: statusLabel, icon } = highlight.appearance;
+    node.setAttribute("data-realeye-original-outline", node.style.outline || "");
+    node.setAttribute("data-realeye-original-outline-offset", node.style.outlineOffset || "");
+    node.style.outline = `3px solid ${color}`;
+    node.style.outlineOffset = "2px";
 
     const overlay = document.createElement("div");
     overlay.setAttribute("data-realeye-overlay", "true");
     setStyles(overlay, {
       position: "fixed",
-      left: `${Math.max(0, rect.left)}px`,
-      top: `${Math.max(0, rect.top)}px`,
-      width: `${Math.max(rect.width, MIN_OVERLAY_WIDTH)}px`,
-      height: `${Math.max(rect.height, MIN_OVERLAY_HEIGHT)}px`,
-      pointerEvents: "auto",
-      border: "2px solid rgba(214, 109, 34, 0.95)",
+      pointerEvents: "none",
+      border: `2px solid ${color}`,
       borderRadius: "8px",
-      background: "rgba(255, 181, 89, 0.08)",
-      boxShadow: "0 10px 24px rgba(214, 109, 34, 0.18)",
       zIndex: OVERLAY_Z_INDEX,
     });
 
     const label = document.createElement("div");
-    label.textContent = "Possible AI";
-    setStyles(label, LABEL_STYLE);
+    label.textContent = statusLabel;
+    const symbol = document.createElement("span");
+    symbol.textContent = `${icon} `;
+    symbol.setAttribute("aria-hidden", "true");
+    label.prepend(symbol);
+    setStyles(label, { ...LABEL_STYLE, background, color });
 
     const actions = document.createElement("div");
-    setStyles(actions, ACTIONS_STYLE);
+    setStyles(actions, { ...ACTIONS_STYLE, pointerEvents: "auto" });
 
-    const openButton = createPillButton("Open Explanation", "Open explanation for this flagged text");
-    openButton.addEventListener("click", () => showExplanation(highlight));
-
+    const openButton = createPillButton("Open Explanation", "Open explanation for this warning");
+    openButton.addEventListener("click", () => {
+      document.querySelector('[data-realeye-explanation="true"]')?.remove();
+      showExplanation(highlight, openButton);
+    });
     const dismissButton = createPillButton("Dismiss", "Dismiss this highlight");
-    dismissButton.addEventListener("click", () => dismissHighlight(node, overlay));
+    const positionListeners = new AbortController();
+    listeners.signal.addEventListener("abort", () => positionListeners.abort(), { once: true });
+    dismissButton.addEventListener("click", () => {
+      overlay.remove();
+      positionListeners.abort();
+      document.querySelector('[data-realeye-explanation="true"]')?.remove();
+      restoreOutline(node);
+      node.setAttribute("data-realeye-dismissed-item", highlight.item_id);
+    });
 
     actions.appendChild(openButton);
     actions.appendChild(dismissButton);
     overlay.appendChild(label);
     overlay.appendChild(actions);
     document.body.appendChild(overlay);
-  };
 
-  clearLocalHighlights();
-  // Draw each matched warning; other results get no outline.
-  findMatches().forEach(({ node, highlight }) => {
-    if (highlight.overall_state === "warning") drawHighlight(node, highlight);
+    function positionOverlay() {
+      const rect = node.getBoundingClientRect();
+      const right = Math.min(rect.right, window.innerWidth);
+      const bottom = Math.min(rect.bottom, window.innerHeight);
+      const left = Math.max(0, rect.left);
+      const top = Math.max(0, rect.top);
+      overlay.hidden = right <= left || bottom <= top;
+      setStyles(overlay, {
+        left: `${left}px`,
+        top: `${top}px`,
+        width: `${Math.max(right - left, MIN_OVERLAY_WIDTH)}px`,
+        height: `${Math.max(bottom - top, MIN_OVERLAY_HEIGHT)}px`,
+      });
+    }
+    positionOverlay();
+    window.addEventListener("scroll", positionOverlay, { capture: true, signal: positionListeners.signal });
+    window.addEventListener("resize", positionOverlay, { signal: positionListeners.signal });
+  }
+
+  if (byMarker.size === 0) return;
+  document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
+    if (!(node instanceof HTMLElement)) return;
+    const highlight = byMarker.get(node.getAttribute("data-realeye-element-id") ?? "");
+    if (highlight && node.getAttribute("data-realeye-dismissed-item") !== highlight.item_id) {
+      drawHighlight(node, highlight);
+    }
   });
 }
 

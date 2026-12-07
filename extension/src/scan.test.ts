@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import type { AnalyzeRequest, ItemResult } from "./api.ts";
+import type { ImageCandidate } from "./imageDiscovery.ts";
+import { MAX_IMAGES_PER_SCAN, scanPage } from "./scan.ts";
+
+const tab = { id: 1, url: "https://page.test/" };
+const candidate = (name: string): ImageCandidate => ({ id: name, alt: name, url: new URL(name, tab.url).href });
+const text = { id: "paragraph", text: "An eligible paragraph ".repeat(12), selector: "p" };
+const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 0x42]);
+
+function setup(
+  context: TestContext,
+  images: ImageCandidate[],
+  makeResponse: typeof fetch,
+  blocks = [text],
+) {
+  const originalChrome = Object.getOwnPropertyDescriptor(globalThis, "chrome");
+  const injected: Array<{ func: { name: string }; args?: unknown[]; target: chrome.scripting.InjectionTarget }> = [];
+  Object.assign(globalThis, {
+    chrome: {
+      scripting: {
+        executeScript: async (options: (typeof injected)[number]) => {
+          injected.push(options);
+          return [{ documentId: "page-document", result: options.func.name === "discoverImages" ? images : blocks }];
+        },
+      },
+    },
+  });
+  context.after(() => {
+    if (originalChrome) Object.defineProperty(globalThis, "chrome", originalChrome);
+    else Reflect.deleteProperty(globalThis, "chrome");
+  });
+  const fetchMock = context.mock.method(globalThis, "fetch", makeResponse);
+  return { injected, fetchMock };
+}
+
+function success(request: AnalyzeRequest) {
+  const results: ItemResult[] = request.items.map((item) => ({
+    item_id: item.item_id,
+    type: item.type,
+    overall_state: item.type === "text" ? "warning" : "unable_to_analyze",
+    warning_evidence: item.type === "text" ? ["classifier"] : [],
+    conflict: false,
+    classifier: {
+      status: item.type === "text" ? "completed" : "unsupported",
+      estimate_kind: "model_estimate",
+    },
+    c2pa: { status: "missing_credential" },
+    synthid: { status: "unavailable" },
+    limitations: [],
+    explanation: "Server explanation",
+  }));
+  return Response.json({ scan_id: request.scan_id, results, rule_version: "rule-1.0" });
+}
+
+test("text-only scan cannot discover or download images", async (context) => {
+  const { injected, fetchMock } = setup(context, [candidate("photo.jpg")], async (_url, init) => {
+    const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
+    assert.deepEqual(request.items.map((item) => item.type), ["text"]);
+    return success(request);
+  });
+  const outcome = await scanPage(tab, "screen", "text", new AbortController().signal);
+  assert.equal(outcome.results.length, 1);
+  assert.equal(outcome.images.size, 0);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.deepEqual(injected.map(({ func }) => func.name), ["extractVisibleTextBlocks"]);
+});
+
+test("image opt-in scans selected content, sends unchanged files and maps mixed results", async (context) => {
+  const requests: AnalyzeRequest[] = [];
+  const { injected } = setup(context, [candidate("photo.jpg"), candidate("mirror.jpg")], async (url, init) => {
+    if (!String(url).endsWith("/analyze")) {
+      assert.equal(init?.credentials, "omit");
+      assert.equal(init?.referrerPolicy, "no-referrer");
+      return new Response(jpeg, { headers: { "Content-Type": "application/octet-stream" } });
+    }
+    const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
+    requests.push(request);
+    return success(request);
+  });
+
+  const outcome = await scanPage(tab, "selected", "text_and_images", new AbortController().signal);
+  assert.deepEqual(injected.map(({ func, args }) => [func.name, args]), [
+    ["extractSelectedTextBlocks", undefined], ["discoverImages", ["selected", MAX_IMAGES_PER_SCAN]],
+  ]);
+  assert.deepEqual(injected[1].target, { tabId: tab.id, documentIds: ["page-document"] });
+  assert.deepEqual(outcome.results.map((result) => result.type), ["text", "image"]);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].scan_id, requests[1].scan_id);
+  const item = requests[1].items[0];
+  assert.equal(item.mime_type, "image/jpeg");
+  assert.equal(item.source_url, undefined);
+  assert.deepEqual(Buffer.from(item.image_base64!, "base64"), Buffer.from(jpeg));
+  assert.equal(outcome.domMarkers.get(item.item_id), "photo.jpg");
+  assert.equal(outcome.images.get(item.item_id)?.alt, "photo.jpg");
+});
+
+test("image failures leave later results available and unsupported files never upload", async (context) => {
+  const imagePaths = ["cross-origin.jpg", "animation.webp", "spoofed.jpg", "oversized.png", "rejected.jpg", "ok.jpg"];
+  let uploads = 0;
+  setup(context, imagePaths.map(candidate), async (url, init) => {
+    switch (new URL(String(url)).pathname) {
+      case "/cross-origin.jpg":
+        throw new TypeError("Failed to fetch");
+      case "/animation.webp":
+        return new Response(Uint8Array.from([...Buffer.from("RIFF....WEBPVP8X...."), 2]));
+      case "/spoofed.jpg":
+        return new Response("GIF89a", { headers: { "Content-Type": "image/jpeg" } });
+      case "/oversized.png":
+        return new Response(jpeg, { headers: { "Content-Length": String(10 * 1024 * 1024 + 1) } });
+      case "/rejected.jpg":
+        return new Response(jpeg);
+      case "/ok.jpg":
+        return new Response(Uint8Array.from([...jpeg, 1]));
+      default: {
+        const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
+        if (request.items[0].type === "image" && ++uploads === 1) return new Response(null, { status: 500 });
+        return success(request);
+      }
+    }
+  });
+
+  const outcome = await scanPage(tab, "screen", "text_and_images", new AbortController().signal);
+  assert.equal(outcome.results.length, 2);
+  assert.equal(uploads, 2);
+  assert.equal(outcome.skipped.length, 5);
+  assert.ok(outcome.skipped.every((item) => item.type === "image"));
+  assert.match(outcome.skipped[0].explanation, /restrict access/);
+  assert.match(outcome.skipped[1].explanation, /Animated WebP/);
+  assert.match(outcome.skipped[2].explanation, /JPEG, PNG/);
+  assert.match(outcome.skipped[3].explanation, /10 MiB/);
+  assert.match(outcome.skipped[4].explanation, /server encountered an error/);
+});
+
+test("a cancelled scan never starts discovery or network requests", async (context) => {
+  const { injected, fetchMock } = setup(context, [candidate("photo.jpg")], async () => new Response());
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(scanPage(tab, "screen", "text_and_images", controller.signal), { name: "AbortError" });
+  assert.equal(injected.length, 0);
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test("cancelling at download aborts the request and prevents uploads or later downloads", async (context) => {
+  const controller = new AbortController();
+  const { fetchMock } = setup(context, [candidate("photo.jpg"), candidate("next.jpg")], async (_url, init) => {
+    assert.equal(init?.signal?.aborted, false);
+    controller.abort();
+    assert.equal(init?.signal?.aborted, true);
+    return new Response(jpeg);
+  }, []);
+  await assert.rejects(scanPage(tab, "screen", "text_and_images", controller.signal), { name: "AbortError" });
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("cancelling during an image upload aborts it and prevents the next download", async (context) => {
+  const controller = new AbortController();
+  const { fetchMock } = setup(context, [candidate("photo.jpg"), candidate("next.jpg")], async (url, init) => {
+    if (String(url).endsWith("/analyze")) {
+      controller.abort();
+      assert.equal(init?.signal?.aborted, true);
+      return new Response(null, { status: 200 });
+    }
+    return new Response(jpeg);
+  }, []);
+  await assert.rejects(scanPage(tab, "screen", "text_and_images", controller.signal), { name: "AbortError" });
+  assert.equal(fetchMock.mock.callCount(), 2);
+});
+
+test("a text API error preserves image results in the same scan", async (context) => {
+  setup(context, [candidate("photo.jpg")], async (url, init) => {
+    if (!String(url).endsWith("/analyze")) return new Response(jpeg);
+    const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
+    if (request.items[0].type === "text") {
+      return Response.json({ error: { code: "no_analyzable_items" } }, { status: 400 });
+    }
+    return success(request);
+  });
+  const outcome = await scanPage(tab, "screen", "text_and_images", new AbortController().signal);
+  assert.ok(outcome.textError);
+  assert.equal(outcome.results[0].type, "image");
+});
+
+test("text-only scanning keeps 10-item batches and skips invalid-length text", async (context) => {
+  const blocks = [
+    ...Array.from({ length: 11 }, (_, index) => ({ ...text, id: `p${index}` })),
+    { ...text, id: "short", text: "Short", skipped: true, skipExplanation: "Too short to analyze" },
+  ];
+  const requests: AnalyzeRequest[] = [];
+  setup(context, [], async (_url, init) => {
+    const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
+    requests.push(request);
+    return success(request);
+  }, blocks);
+  const outcome = await scanPage(tab, "screen", "text", new AbortController().signal);
+  assert.deepEqual(requests.map((request) => request.items.length), [10, 1]);
+  assert.equal(requests[0].scan_id, requests[1].scan_id);
+  assert.equal(outcome.results.length, 11);
+  assert.equal(outcome.skipped[0].domMarkerId, "short");
+});
+
+test("an oversized response without a Content-Length is stopped during download", async (context) => {
+  let cancelled = false;
+  const chunk = new Uint8Array(1024 * 1024);
+  const { fetchMock } = setup(context, [candidate("large.png")], async () => {
+    const body = new ReadableStream({
+      pull: (stream) => stream.enqueue(chunk),
+      cancel: () => {
+        cancelled = true;
+      },
+    });
+    return new Response(body);
+  }, []);
+  const outcome = await scanPage(tab, "screen", "text_and_images", new AbortController().signal);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.match(outcome.skipped[0].explanation, /10 MiB/);
+  assert.equal(cancelled, true);
+});

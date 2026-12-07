@@ -7,6 +7,7 @@ import {
   UPLOAD_NOTICE_KEY,
   TUTORIAL_STEPS,
   shouldShowTutorial,
+  requiresScanConsent,
   shouldShowUploadNotice,
   readOnboardingSettings,
   setTutorialCompleted,
@@ -48,4 +49,13 @@ test("Chrome sync storage persists onboarding and upload settings", async () => 
 
   const settings = await readOnboardingSettings();
   assert.deepEqual(settings, { onboardingCompleted: true, uploadNoticeAcknowledged: true });
+});
+
+test("first-scan acknowledgement never carries over to image scans", () => {
+  const returning = { onboardingCompleted: true, uploadNoticeAcknowledged: true };
+  assert.equal(requiresScanConsent(returning, "text"), false);
+  assert.equal(requiresScanConsent(returning, "text_and_images"), true);
+  assert.equal(requiresScanConsent({ ...returning, uploadNoticeAcknowledged: false }, "text"), true);
+  assert.ok(TUTORIAL_STEPS[1].body.includes("Scan with images"));
+  assert.match(TUTORIAL_STEPS[3].body, /Yellow.+Red.+Green/);
 });

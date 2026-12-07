@@ -7,10 +7,11 @@
 // Popup is a React component: like a class, it groups state with the handlers that change it,
 // so it is longer than one function. Each handler inside it is short.
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { friendlyApiError } from "./api";
-import { clearRealEyeHighlights } from "./extract";
+import { applyRealEyeHighlights } from "./extract";
 import {
+  requiresScanConsent,
   setTutorialCompleted,
   setUploadNoticeAcknowledged,
   shouldShowTutorial,
@@ -20,8 +21,8 @@ import {
 import { useFocusOnViewChange, useOnboardingSettings, usePageHighlights } from "./popupEffects";
 import { popupStyles } from "./popupStyles";
 import type { ScanMode, Status } from "./popupTypes";
-import { isActiveScanToken, paginateRealEyeItems, sortRealEyeItems } from "./resultList";
-import { analyzeBlocks, extractBlocks, getActiveTab, noTextMessage, normalizeBlocks } from "./scan";
+import { paginateRealEyeItems, sortRealEyeItems } from "./resultList";
+import { getActiveTab, scanPage, ScanPageError, type ScanChoice } from "./scan";
 import ConsentView from "./views/ConsentView";
 import HelpView from "./views/HelpView";
 import PopupHeader from "./views/PopupHeader";
@@ -42,19 +43,18 @@ export default function Popup() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [tutorialStep, setTutorialStep] = useState(0);
-  const [consentOpen, setConsentOpen] = useState(false);
-  const [pendingScanMode, setPendingScanMode] = useState<ScanMode>("screen");
-  // Assume both are done until Chrome storage is read, so nothing flashes on screen.
-  const [onboarding, setOnboarding] = useState<OnboardingSettings>({
-    onboardingCompleted: true,
-    uploadNoticeAcknowledged: true,
-  });
-  // Goes up by one for every new or cancelled scan, so a scan still running can tell it is out of date.
-  const activeScanRef = useRef(0);
-  // What to show again when Help is closed.
-  const helpOriginRef = useRef<Status>(status);
+  const [pendingChoice, setPendingChoice] = useState<ScanChoice | null>(null);
+  const [onboarding, setOnboarding] = useState<OnboardingSettings | null>(null);
+  const activeScanRef = useRef<AbortController | null>(null);
+  const highlightTabRef = useRef<number | null>(null);
   // The heading of the view on screen. It gets keyboard focus whenever the view changes.
   const viewHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    const cancelScan = () => activeScanRef.current?.abort();
+    window.addEventListener("pagehide", cancelScan);
+    return () => window.removeEventListener("pagehide", cancelScan);
+  }, []);
 
   const orderedResults = useMemo(() => {
     if (status.kind !== "done") return [];
@@ -66,7 +66,7 @@ export default function Popup() {
     [orderedResults, resultPage],
   );
 
-  useFocusOnViewChange(viewHeadingRef, [status.kind, helpOpen, tutorialOpen, tutorialStep, consentOpen]);
+  useFocusOnViewChange(viewHeadingRef, [status.kind, helpOpen, tutorialOpen, tutorialStep, pendingChoice]);
   usePageHighlights(status, orderedResults, resultPage);
   useOnboardingSettings((settings) => {
     setOnboarding(settings);
@@ -77,86 +77,72 @@ export default function Popup() {
     }
   });
 
-  /** Open Help, remembering what was on screen so closeHelp can bring it back. */
-  function openHelp() {
-    helpOriginRef.current = status;
-    setHelpOpen(true);
-  }
-
-  /** Close Help and show what was on screen before it. */
-  function closeHelp() {
-    setHelpOpen(false);
-    setStatus(helpOriginRef.current);
-  }
-
-  /**
-   * Remove RealEye's outlines from the active tab.
-   * Errors are ignored: the tab may be closed or not scriptable.
-   */
-  async function clearPageHighlights() {
+  async function clearPageHighlights(tabId: number | null) {
+    if (tabId == null) return;
     try {
-      const tab = await getActiveTab();
-      if (!tab?.id) return;
       await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: clearRealEyeHighlights,
+        target: { tabId },
+        func: applyRealEyeHighlights,
+        args: [[]],
       });
     } catch {
-      // Ignore page highlight cleanup when the page context is unavailable.
+      // The tab may have closed or navigated.
     }
   }
 
-  /**
-   * Go back to the home view: drop any running scan (its results will be ignored), go back to
-   * the first results page, and clear the page outlines. Used by "Try again" and "Close".
-   */
   function returnHome() {
-    activeScanRef.current += 1;
+    activeScanRef.current?.abort();
     setResultPage(0);
-    void clearPageHighlights();
+    void clearPageHighlights(highlightTabRef.current);
     setStatus({ kind: "idle" });
   }
 
-  /**
-   * Scan the active tab:
-   *   1. Run the extractor for the mode inside the page to collect text blocks.
-   *   2. Send the blocks to the server (scan.ts), leaving out skipped ones.
-   *   3. Show the results, or an error message.
-   * If another scan starts or this one is cancelled meanwhile, its results are dropped (scan token).
-   *
-   * @param requestedMode The scan mode; defaults to the selected one.
-   */
-  async function startScan(requestedMode: ScanMode = scanMode) {
-    const scanToken = ++activeScanRef.current;
-    const isCurrentScan = () => isActiveScanToken(activeScanRef.current, scanToken);
+  async function startScan(choice: ScanChoice) {
+    activeScanRef.current?.abort();
+    const controller = new AbortController();
+    activeScanRef.current = controller;
+    const { signal } = controller;
     setResultPage(0);
     setStatus({ kind: "scanning" });
-    await clearPageHighlights();
+
     try {
+      await clearPageHighlights(highlightTabRef.current);
+      signal.throwIfAborted();
       const tab = await getActiveTab();
-      if (!tab?.id || !tab.url) throw new Error("No active tab found.");
+      if (!tab?.id || !tab.url) throw new ScanPageError("No active tab found.");
 
-      const extractedBlocks = await extractBlocks(tab.id, requestedMode);
-      if (!isCurrentScan()) return;
+      // Clear outlines from a previous popup session on the current tab.
+      if (highlightTabRef.current !== tab.id) await clearPageHighlights(tab.id);
+      signal.throwIfAborted();
+      highlightTabRef.current = tab.id;
 
-      const blocks = normalizeBlocks(extractedBlocks);
-      if (blocks.length === 0) throw new Error(noTextMessage(requestedMode));
-
-      const outcome = await analyzeBlocks(blocks, tab.url, isCurrentScan);
-      if (!isCurrentScan()) return;
-
-      setStatus({ kind: "done", ...outcome });
-    } catch (err) {
-      // Errors from a scan that was cancelled or replaced are not shown.
-      if (!isCurrentScan()) return;
-      setStatus({ kind: "error", message: friendlyApiError(err) });
+      const outcome = await scanPage({ id: tab.id, url: tab.url }, scanMode, choice, signal);
+      signal.throwIfAborted();
+      setStatus({ kind: "done", tabId: tab.id, ...outcome });
+    } catch (error) {
+      if (signal.aborted) return;
+      setStatus({
+        kind: "error",
+        message: error instanceof ScanPageError ? error.message : friendlyApiError(error),
+      });
     }
+  }
+
+  function dismissResult(itemId: string) {
+    if (status.kind !== "done") return;
+    const images = new Map(status.images);
+    images.delete(itemId);
+    const results = status.results.filter((item) => item.item_id !== itemId);
+    const skipped = status.skipped.filter((item) => item.item_id !== itemId);
+    setStatus({ ...status, images, results, skipped });
+    setResultPage(Math.min(resultPage, paginateRealEyeItems(sortRealEyeItems(results, skipped), resultPage).totalPages - 1));
+    window.requestAnimationFrame(() => viewHeadingRef.current?.focus());
   }
 
   /** Finish the tutorial: save that it was completed and close it. */
   async function completeTutorial() {
     await setTutorialCompleted();
-    setOnboarding((current) => ({ ...current, onboardingCompleted: true }));
+    setOnboarding((current) => current && { ...current, onboardingCompleted: true });
     setTutorialOpen(false);
     setTutorialStep(0);
   }
@@ -173,42 +159,36 @@ export default function Popup() {
     setTutorialOpen(true);
   }
 
-  /** Close the upload notice without scanning. */
-  function cancelUploadConsent() {
-    setConsentOpen(false);
-    setStatus({ kind: "idle" });
-  }
-
-  /** Save that the upload notice was accepted, close it, and start the scan the user asked for. */
-  async function continueUploadConsent() {
-    await setUploadNoticeAcknowledged();
-    setOnboarding((current) => ({ ...current, uploadNoticeAcknowledged: true }));
-    const mode = pendingScanMode;
-    setConsentOpen(false);
-    await startScan(mode);
-  }
-
-  /**
-   * Start a scan, or show the upload notice first if the user hasn't accepted it yet.
-   *
-   * @param mode The scan mode.
-   */
-  function requestScan(mode: ScanMode) {
-    setScanMode(mode);
-    // First scan: ask first and remember the mode for continueUploadConsent.
+  function continueUploadConsent() {
+    if (!pendingChoice || !onboarding) return;
+    const choice = pendingChoice;
+    setPendingChoice(null);
     if (shouldShowUploadNotice(onboarding)) {
-      setPendingScanMode(mode);
-      setConsentOpen(true);
+      setOnboarding({ ...onboarding, uploadNoticeAcknowledged: true });
+      void setUploadNoticeAcknowledged().catch(() => {
+        setOnboarding((current) => current && { ...current, uploadNoticeAcknowledged: false });
+      });
+    }
+    void startScan(choice);
+  }
+
+  function requestScan(choice: ScanChoice) {
+    if (!onboarding) return;
+    if (requiresScanConsent(onboarding, choice)) {
+      setPendingChoice(choice);
       return;
     }
-    void startScan(mode);
+    void startScan(choice);
   }
 
   return (
     <>
       <style>{popupStyles}</style>
       <main className="popup-shell">
-        <PopupHeader showHelpButton={!helpOpen && !tutorialOpen && !consentOpen} onOpenHelp={openHelp} />
+        <PopupHeader
+          showHelpButton={!helpOpen && !tutorialOpen && !pendingChoice && status.kind !== "scanning"}
+          onOpenHelp={() => setHelpOpen(true)}
+        />
 
         {tutorialOpen && (
           <TutorialView
@@ -220,29 +200,32 @@ export default function Popup() {
           />
         )}
 
-        {consentOpen && (
+        {pendingChoice && onboarding && (
           <ConsentView
-            pendingScanMode={pendingScanMode}
+            pendingScanMode={scanMode}
+            includeImages={pendingChoice === "text_and_images"}
+            firstScan={shouldShowUploadNotice(onboarding)}
             headingRef={viewHeadingRef}
-            onContinue={() => void continueUploadConsent()}
-            onCancel={cancelUploadConsent}
+            onContinue={continueUploadConsent}
+            onCancel={() => setPendingChoice(null)}
           />
         )}
 
-        {!tutorialOpen && !consentOpen && helpOpen && (
-          <HelpView headingRef={viewHeadingRef} onReplayTutorial={replayTutorial} onBack={closeHelp} />
+        {!tutorialOpen && !pendingChoice && helpOpen && (
+          <HelpView headingRef={viewHeadingRef} onReplayTutorial={replayTutorial} onBack={() => setHelpOpen(false)} />
         )}
 
-        {!tutorialOpen && !consentOpen && !helpOpen && (
+        {!tutorialOpen && !pendingChoice && !helpOpen && (
           <>
             <ScanModePicker
               scanMode={scanMode}
               onSelectMode={setScanMode}
-              onStartScan={() => requestScan(scanMode)}
-              headingRef={viewHeadingRef}
+              onStartScan={requestScan}
+              disabled={!onboarding || status.kind === "scanning"}
+              headingRef={status.kind === "done" ? undefined : viewHeadingRef}
             />
 
-            {status.kind === "scanning" && <ScanningCard />}
+            {status.kind === "scanning" && <ScanningCard onCancel={returnHome} />}
 
             {status.kind === "error" && <ErrorCard message={status.message} onTryAgain={returnHome} />}
 
@@ -255,6 +238,7 @@ export default function Popup() {
                 setResultPage={setResultPage}
                 headingRef={viewHeadingRef}
                 onClose={returnHome}
+                onDismiss={dismissResult}
               />
             )}
           </>

@@ -8,7 +8,7 @@ Senior Project — **RealEye**, a Chrome extension that helps users spot potenti
 | `ml/` | Dataset prep, fine-tuning, evaluation (PyTorch + Hugging Face) | Evaluation CSC |
 | `docs/` | `api-contract.md` (extension ↔ server format), `progress.md` (what's built so far) | |
 
-> The server's `/analyze` scores text with the trained, calibrated text model (see **Get the text model** below). Image analysis, C2PA, and SynthID are not connected yet, so they report "unavailable".
+> The server's `/analyze` scores text with the trained model and checks images for C2PA Content Credentials. The image classifier, C2PA AI assertion reading, and SynthID detection are pending.
 
 ---
 
@@ -83,8 +83,9 @@ This creates `extension/dist/` (not stored in git — everyone builds their own)
 Keep that terminal open. Check it at http://127.0.0.1:8000/health → `"model_loaded": true` and `"model_version": "distilroberta-base-20261030-0247"`. If `model_loaded` is `false`, see **1b. Get the text model**.
 Try the API in the browser at http://127.0.0.1:8000/docs.
 
-**Use the extension:** open a page with paragraphs (e.g. a Wikipedia article) → click the RealEye icon → **Start scan**.
-You should see each paragraph with **Possible AI content** or **No AI signs found**, its *Model estimate*, and a short explanation.
+**Use the extension:** open a webpage and click the RealEye icon. Choose **Screen Scan** for visible content or **Selected Content** for a selection you made on the page. Choose **Scan text** or **Scan with images**. If you choose images, RealEye asks for permission to download and send the original files for that scan.
+
+Results show yellow for **Possible AI-generated content**, red for **Strong AI indicators**, and green for **No AI signs found**. A green result means the completed checks found no warning signs. Image results can show **Unable to assess** or **Model score unavailable**, depending on the checks the server could run.
 
 **After changing extension code:** run `npm run build` in `extension/`, then click reload ↻ on the RealEye card in `chrome://extensions`.
 

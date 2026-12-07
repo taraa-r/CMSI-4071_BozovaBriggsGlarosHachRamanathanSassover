@@ -1,34 +1,32 @@
 // Popup-side helpers for the results list: ordering, paging, and which items to highlight on the page.
 // (The functions that run inside the webpage are in extract.ts.)
 
-/** The part of a server result (ItemResult in api.ts) these helpers need. */
-export interface SortableClassificationResult {
-  item_id: string;
-  overall_state: "warning" | "inconclusive" | "unable_to_analyze";
-}
+import type { ItemResult } from "./api.ts";
+import { getResultStatus, RESULT_STATUS } from "./resultStatus.ts";
 
-/** A text block that was not sent to the server because of its length. */
-export interface SkippedDisplayItem {
+/** The part of a server result (ItemResult in api.ts) these helpers need. */
+export type SortableClassificationResult = Pick<ItemResult, "item_id" | "overall_state"> &
+  Partial<Pick<ItemResult, "type" | "classifier">>;
+
+/** An item for which no server result is available. */
+export type SkippedDisplayItem = {
   item_id: string;
   domMarkerId: string;
-  text: string;
   explanation: string;
-}
+} & ({ type?: "text"; text: string } | { type: "image" });
 
 /** Order results for display: Possible AI first, then no AI signs, then unable to analyze, then skipped. */
 export function sortRealEyeItems<T extends SortableClassificationResult>(
   classified: T[],
   skipped: SkippedDisplayItem[],
 ): Array<{ kind: "classified"; result: T } | { kind: "skipped"; item: SkippedDisplayItem }> {
-  const warning = classified.filter((result) => result.overall_state === "warning");
-  const human = classified.filter((result) => result.overall_state === "inconclusive");
-  const unable = classified.filter((result) => result.overall_state === "unable_to_analyze");
-
+  const sorted = [...classified].sort((a, b) =>
+    RESULT_STATUS[getResultStatus(a)].priority - RESULT_STATUS[getResultStatus(b)].priority,
+  );
   return [
-    ...warning.map((result) => ({ kind: "classified" as const, result })),
-    ...human.map((result) => ({ kind: "classified" as const, result })),
-    ...unable.map((result) => ({ kind: "classified" as const, result })),
-    ...skipped.map((item) => ({ kind: "skipped" as const, item })),
+    ...sorted.map((result) => ({ kind: "classified" as const, result })),
+    ...skipped.filter((item) => item.type === "image").map((item) => ({ kind: "skipped" as const, item })),
+    ...skipped.filter((item) => item.type !== "image").map((item) => ({ kind: "skipped" as const, item })),
   ];
 }
 
@@ -56,7 +54,7 @@ export function getPageHighlightPayload(
   >,
   domMarkers: Map<string, string>,
   page: number,
-): Array<{ item_id: string; domMarkerId: string; overall_state: string; explanation: string }> {
+) {
   const pageItems = paginateRealEyeItems(orderedEntries, page).items;
   return pageItems
     .filter(
@@ -64,15 +62,14 @@ export function getPageHighlightPayload(
         entry.kind === "classified",
     )
     .filter((entry) => entry.result.overall_state === "warning")
-    .map((entry) => ({
-      item_id: entry.result.item_id,
-      domMarkerId: domMarkers.get(entry.result.item_id) ?? entry.result.item_id,
-      overall_state: entry.result.overall_state,
-      explanation: entry.result.explanation ?? "",
-    }));
-}
-
-/** True if this scan is still the latest one. Results of a cancelled or replaced scan are ignored. */
-export function isActiveScanToken(activeToken: number, scanToken: number): boolean {
-  return activeToken === scanToken;
+    .flatMap(({ result }) => {
+      const domMarkerId = domMarkers.get(result.item_id);
+      if (!domMarkerId) return [];
+      return [{
+        item_id: result.item_id,
+        domMarkerId,
+        appearance: RESULT_STATUS[getResultStatus(result)],
+        explanation: result.explanation ?? "",
+      }];
+    });
 }

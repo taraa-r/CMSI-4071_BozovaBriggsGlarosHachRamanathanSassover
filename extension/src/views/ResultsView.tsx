@@ -1,16 +1,12 @@
 // The results view: a summary of the scan, one card per item (15 per page), and paging buttons.
 
-import { useMemo, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { ItemResult } from "../api";
 import type { DoneStatus } from "../popupTypes";
+import type { ImagePreview } from "../scan";
 import { RESULT_PAGE_SIZE, type SkippedDisplayItem } from "../resultList";
 import type { paginateRealEyeItems, sortRealEyeItems } from "../resultList";
-
-const STATE_LABELS: Record<ItemResult["overall_state"], string> = {
-  warning: "Possible AI content",
-  inconclusive: "No AI signs found",
-  unable_to_analyze: "Unable to assess",
-};
+import { getResultStatus, RESULT_STATUS, type ResultStatus } from "../resultStatus";
 
 const EVIDENCE_LABELS: Record<string, string> = {
   classifier: "Model estimate",
@@ -37,6 +33,7 @@ interface Props {
   setResultPage: Dispatch<SetStateAction<number>>;
   headingRef: RefObject<HTMLHeadingElement>;
   onClose: () => void;
+  onDismiss: (itemId: string) => void;
 }
 
 /**
@@ -59,19 +56,40 @@ export default function ResultsView({
   setResultPage,
   headingRef,
   onClose,
+  onDismiss,
 }: Props) {
   return (
     <div className="results-wrap">
       <SummaryCard status={status} headingRef={headingRef} />
 
+      {status.textError && <p className="microcopy">Text scan incomplete. {status.textError}</p>}
+      {orderedResults.length === 0 && <p className="microcopy">No results to show.</p>}
       <ul className="result-list">
-        {paginatedResults.items.map((entry) =>
-          entry.kind === "skipped" ? (
-            <SkippedResultCard key={entry.item.item_id} item={entry.item} texts={status.texts} />
-          ) : (
-            <ResultCard key={entry.result.item_id} result={entry.result} texts={status.texts} />
-          ),
-        )}
+        {paginatedResults.items.map((entry) => {
+          if (entry.kind === "skipped") {
+            const item = entry.item;
+            return item.type === "image" ? (
+              <ResultCard
+                key={item.item_id}
+                image={status.images.get(item.item_id)}
+                explanation={item.explanation}
+                onDismiss={() => onDismiss(item.item_id)}
+              />
+            ) : (
+              <SkippedResultCard key={item.item_id} item={item} texts={status.texts} />
+            );
+          }
+          const result = entry.result;
+          return (
+            <ResultCard
+              key={result.item_id}
+              result={result}
+              text={previewText(status.texts, result.item_id)}
+              image={status.images.get(result.item_id)}
+              onDismiss={result.type === "image" ? () => onDismiss(result.item_id) : undefined}
+            />
+          );
+        })}
       </ul>
 
       {orderedResults.length > RESULT_PAGE_SIZE && (
@@ -108,6 +126,7 @@ function SummaryCard({ status, headingRef }: { status: DoneStatus; headingRef: R
       inconclusive: status.results.filter((result) => result.overall_state === "inconclusive").length,
       unable: status.results.filter((result) => result.overall_state === "unable_to_analyze").length,
       skipped: status.skipped.length,
+      strong: status.results.some((result) => getResultStatus(result) === "strong"),
     };
 
     return {
@@ -119,9 +138,12 @@ function SummaryCard({ status, headingRef }: { status: DoneStatus; headingRef: R
   return (
     <section className="summary-card">
       <div className="summary-title">
-        <span className={`summary-dot ${summary.hasWarnings ? "warning" : ""}`} aria-hidden="true" />
         <h3 ref={headingRef} tabIndex={-1}>
-          {summary.hasWarnings ? "Possible AI content detected" : "No strong signal detected"}
+          {summary.strong
+            ? RESULT_STATUS.strong.label
+            : summary.hasWarnings
+              ? RESULT_STATUS.possible.label
+              : "Scan results"}
         </h3>
       </div>
       <div className="summary-grid">
@@ -138,8 +160,8 @@ function SummaryCard({ status, headingRef }: { status: DoneStatus; headingRef: R
           <span>No AI signs</span>
         </div>
         <div className="summary-stat">
-          <strong>{summary.skipped}</strong>
-          <span>Skipped</span>
+          <strong>{summary.skipped + summary.unable}</strong>
+          <span>Unassessed</span>
         </div>
       </div>
     </section>
@@ -179,37 +201,86 @@ function SkippedResultCard({ item, texts }: { item: SkippedDisplayItem; texts: M
   );
 }
 
-/**
- * Render the card for one server result: its label, model estimate, and which signals triggered.
- *
- * @param props.result The server's result.
- * @param props.texts item_id -> scanned text.
- * @returns The list item.
- */
-function ResultCard({ result, texts }: { result: ItemResult; texts: Map<string, string> }) {
-  const preview = previewText(texts, result.item_id);
-  const estimate = result.classifier.estimate != null ? Math.round(result.classifier.estimate * MAX_PERCENT) : null;
-  const signalSummary =
-    result.warning_evidence.length > 0
-      ? result.warning_evidence.map((signal) => EVIDENCE_LABELS[signal] ?? signal).join(" · ")
-      : "No signal triggered";
+function ImageThumbnail({ image }: { image?: ImagePreview }) {
+  const [url, setUrl] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!image?.thumbnail) return;
+    const objectUrl = URL.createObjectURL(image.thumbnail);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [image?.thumbnail]);
+
+  return url && !failed ? (
+    <img className="scan-thumbnail" src={url} alt={image?.alt || "Scanned image"} onError={() => setFailed(true)} />
+  ) : (
+    <span className="scan-thumbnail thumbnail-placeholder">No preview</span>
+  );
+}
+
+function StatusBadge({ state }: { state: ResultStatus }) {
+  const { icon, label, color, background } = RESULT_STATUS[state];
+  return (
+    <span className="badge" style={{ color, background, borderColor: color }}>
+      <span aria-hidden="true">{icon}</span> {label}
+    </span>
+  );
+}
+
+interface ResultCardProps {
+  result?: ItemResult;
+  text?: string;
+  image?: ImagePreview;
+  explanation?: string;
+  onDismiss?: () => void;
+}
+
+function ResultCard({ result, text, image, explanation, onDismiss }: ResultCardProps) {
+  const state = result ? getResultStatus(result) : "unable_to_analyze";
+  const score = result?.classifier.estimate;
+  // Round down so a yellow result just below 88% is never displayed as 88%.
+  const estimate = score != null ? Math.floor(score * 10_000) / MAX_PERCENT : null;
+  const imageResult = result?.type === "image" || image != null;
+  const evidence = result?.warning_evidence.map((signal) => EVIDENCE_LABELS[signal] ?? signal).join(" · ");
 
   return (
     <li className="result-card">
       <div className="result-top">
-        <span className={`badge ${result.overall_state}`}>{STATE_LABELS[result.overall_state]}</span>
-        {estimate != null && <span className="confidence">Model estimate: {estimate}%</span>}
+        <StatusBadge state={state} />
+        {estimate != null && <span className="confidence">Model estimate {estimate}%</span>}
       </div>
-      {preview && <p className="snippet">“{preview.slice(0, PREVIEW_CHARS)}”</p>}
-      {estimate != null && (
-        <div className={`meter ${result.overall_state === "warning" ? "warning" : ""}`}>
-          <span style={{ width: `${Math.min(MAX_PERCENT, Math.max(MIN_METER_PERCENT, estimate))}%` }} />
+      {imageResult && (
+        <div className="image-result-preview">
+          <ImageThumbnail image={image} />
+          <div>
+            <strong className="image-result-name">{image?.alt || "Webpage image"}</strong>
+            {estimate == null && <p className="microcopy">Model score unavailable.</p>}
+          </div>
         </div>
       )}
-      <div className="meta">
-        <span className={`tag ${result.overall_state === "warning" ? "warning" : "neutral"}`}>{signalSummary}</span>
-      </div>
-      {result.overall_state !== "unable_to_analyze" && <p className="caveat">Estimate only. May be inaccurate.</p>}
+      {text && <p className="snippet">“{text.slice(0, PREVIEW_CHARS)}”</p>}
+      {estimate != null && (
+        <div className="meter" aria-hidden="true">
+          <span style={{
+            width: `${Math.min(MAX_PERCENT, Math.max(MIN_METER_PERCENT, estimate))}%`,
+            background: RESULT_STATUS[state].color,
+          }} />
+        </div>
+      )}
+      {evidence && <p className="result-explanation">{evidence}</p>}
+      {(imageResult || state === "unable_to_analyze") && (
+        <p className="result-explanation">{result?.explanation || explanation}</p>
+      )}
+      {onDismiss && (
+        <button
+          type="button"
+          className="pagination-button"
+          aria-label={`Dismiss result for ${image?.alt || "webpage image"}`}
+          onClick={onDismiss}
+        >
+          Dismiss
+        </button>
+      )}
     </li>
   );
 }

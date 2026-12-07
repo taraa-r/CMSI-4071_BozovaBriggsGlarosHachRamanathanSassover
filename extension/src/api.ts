@@ -115,19 +115,23 @@ export function friendlyApiError(error: unknown): string {
  * @throws ApiError when the server can't be reached (status null), answers with an error status,
  *   or sends a body that isn't a valid response.
  */
-export async function analyze(request: AnalyzeRequest): Promise<AnalyzeResponse> {
+export async function analyze(request: AnalyzeRequest, signal?: AbortSignal): Promise<AnalyzeResponse> {
+  signal?.throwIfAborted();
   let response: Response;
   try {
     response = await fetch(`${API_URL}/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(request),
+      signal,
     });
   } catch {
+    signal?.throwIfAborted();
     throw new ApiError(null, null, "Service unavailable");
   }
 
   const bodyText = await response.text().catch(() => "");
+  signal?.throwIfAborted();
 
   // An error status: read the contract's error code and message, if the body has them.
   if (!response.ok) {

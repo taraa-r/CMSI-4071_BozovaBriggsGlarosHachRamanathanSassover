@@ -42,19 +42,13 @@ export function usePageHighlights(status: Status, orderedResults: OrderedEntry[]
 
     const payload = getPageHighlightPayload(orderedResults, status.domMarkers, resultPage);
 
-    void chrome.tabs
-      .query({ active: true, currentWindow: true })
-      .then(([tab]) => {
-        if (!tab?.id) return;
-        return chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: applyRealEyeHighlights,
-          args: [payload],
-        });
-      })
-      .catch(() => {
-        // The page may no longer be available; popup results remain usable.
-      });
+    void chrome.scripting.executeScript({
+      target: { tabId: status.tabId },
+      func: applyRealEyeHighlights,
+      args: [payload],
+    }).catch(() => {
+      // The page may no longer be available; popup results remain usable.
+    });
   }, [resultPage, status, orderedResults]);
 }
 
@@ -70,6 +64,8 @@ export function useOnboardingSettings(onLoaded: (settings: OnboardingSettings) =
     void readOnboardingSettings().then((settings) => {
       if (cancelled) return;
       onLoaded(settings);
+    }).catch(() => {
+      if (!cancelled) onLoaded({ onboardingCompleted: false, uploadNoticeAcknowledged: false });
     });
     return () => {
       cancelled = true;

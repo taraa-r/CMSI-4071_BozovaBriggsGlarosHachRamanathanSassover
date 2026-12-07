@@ -1,6 +1,8 @@
 // First-run tutorial and the one-time upload notice ("Before the first scan").
 // Whether the user has finished each is saved in Chrome sync storage.
 
+import type { ScanChoice } from "./scan";
+
 /** chrome.storage.sync keys. */
 export const ONBOARDING_KEY = "realeye_tutorial_completed";
 export const UPLOAD_NOTICE_KEY = "realeye_upload_notice_acknowledged";
@@ -14,19 +16,19 @@ export type OnboardingSettings = {
 export const TUTORIAL_STEPS = [
   {
     title: "Welcome to RealEye",
-    body: "RealEye helps identify text that may be AI-generated. Results are estimates, not definitive proof.",
+    body: "RealEye checks text and images for signs of AI generation. Results can be wrong.",
   },
   {
     title: "Screen Scan",
-    body: "Screen Scan analyzes eligible text currently visible in your browser viewport. Scroll to another part of the page and scan again to check more content.",
+    body: "Screen Scan checks content visible on the page. Choose Scan with images to allow RealEye to download and send eligible image files for analysis.",
   },
   {
     title: "Selected Content",
-    body: "Before opening RealEye, select or highlight specific text on the webpage. Selected Content analyzes only that selected text, not the rest of the page.",
+    body: "Select part of the webpage before opening RealEye. Selected Content checks only the text you selected and, if you allow images, images inside the selection.",
   },
   {
     title: "Understanding Results",
-    body: "Possible AI shows a warning result. No AI signs found means no configured warning triggered. Inconclusive means checks did not produce a strong result. Skipped text was outside the 200–5000 character range. Use Open Explanation for details and Dismiss to remove one warning.",
+    body: "Yellow means possible AI signs. Red means stronger signs. Green means the checks found no warning signs. Open the explanation for more details or choose Dismiss to remove a highlight.",
   },
 ] as const;
 
@@ -38,6 +40,11 @@ export function shouldShowTutorial(settings: OnboardingSettings): boolean {
 /** @returns True if the upload notice should be shown before the next scan. */
 export function shouldShowUploadNotice(settings: OnboardingSettings): boolean {
   return !settings.uploadNoticeAcknowledged;
+}
+
+/** Acknowledging the first scan never grants permission for a later image scan. */
+export function requiresScanConsent(settings: OnboardingSettings, choice: ScanChoice): boolean {
+  return choice === "text_and_images" || shouldShowUploadNotice(settings);
 }
 
 /**

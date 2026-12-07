@@ -1,8 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["chrome", "node"],
-    "allowImportingTsExtensions": true
+    "types": ["chrome", "node"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"],
   "exclude": []

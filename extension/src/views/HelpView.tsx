@@ -2,6 +2,7 @@
 
 import type { RefObject } from "react";
 import { HELP_STEPS, RESULT_MEANINGS } from "../accessibility";
+import { RESULT_STATUS } from "../resultStatus";
 
 interface Props {
   headingRef: RefObject<HTMLHeadingElement>;
@@ -31,16 +32,19 @@ export default function HelpView({ headingRef, onReplayTutorial, onBack }: Props
 
       <div className="help-terms" aria-label="Result meanings">
         <div className="help-term">
-          <strong>Possible AI:</strong> {RESULT_MEANINGS.possibleAi}
+          <strong>{RESULT_STATUS.possible.label} (yellow).</strong> {RESULT_MEANINGS.possibleAi}
         </div>
         <div className="help-term">
-          <strong>No AI signs found:</strong> {RESULT_MEANINGS.noAi}
+          <strong>{RESULT_STATUS.strong.label} (red).</strong> {RESULT_MEANINGS.strongAi}
         </div>
         <div className="help-term">
-          <strong>Inconclusive:</strong> {RESULT_MEANINGS.inconclusive}
+          <strong>{RESULT_STATUS.inconclusive.label} (green).</strong> {RESULT_MEANINGS.noAi}
         </div>
         <div className="help-term">
-          <strong>Skipped:</strong> {RESULT_MEANINGS.skipped}
+          <strong>{RESULT_STATUS.unable_to_analyze.label}.</strong> {RESULT_MEANINGS.unavailable}
+        </div>
+        <div className="help-term">
+          <strong>Skipped.</strong> {RESULT_MEANINGS.skipped}
         </div>
       </div>
 

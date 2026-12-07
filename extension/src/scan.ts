@@ -1,14 +1,18 @@
 // The steps of a scan that don't touch the popup's React state: find the active tab, run the
-// extractor inside the page, and send the text to the server in batches. Popup.tsx calls these
-// from startScan and keeps track of which scan is current.
+// extractors inside the page, and send eligible items to the server.
 
-import { analyze, type ItemResult } from "./api";
-import { extractSelectedTextBlocks, extractVisibleTextBlocks, type ExtractedTextBlock } from "./extract";
+import { analyze, ApiError, friendlyApiError, type AnalyzeItem, type ItemResult } from "./api.ts";
+import { extractSelectedTextBlocks, extractVisibleTextBlocks, type ExtractedTextBlock } from "./extract.ts";
+import { discoverImages, type ImageCandidate } from "./imageDiscovery.ts";
+import { downloadImage, encodeImage, makeImageThumbnail } from "./imageDownload.ts";
 import type { ScanMode } from "./popupTypes";
 import type { SkippedDisplayItem } from "./resultList";
 
 /** Most items the server accepts in one request (docs/api-contract.md). */
 export const MAX_ITEMS_PER_REQUEST = 10;
+export const MAX_IMAGES_PER_SCAN = 10;
+export type ScanChoice = "text" | "text_and_images";
+export class ScanPageError extends Error {}
 
 /** A text block found in the page, with every field filled in. */
 export interface ScanBlock {
@@ -19,7 +23,12 @@ export interface ScanBlock {
   skipExplanation?: string;
 }
 
-/** Everything a finished scan shows: the server's results and the skipped blocks. */
+export interface ImagePreview {
+  alt: string;
+  thumbnail?: Blob;
+}
+
+/** Display data for a finished scan. Original image bytes are kept out of the outcome. */
 export interface ScanOutcome {
   results: ItemResult[];
   skipped: SkippedDisplayItem[];
@@ -27,6 +36,8 @@ export interface ScanOutcome {
   texts: Map<string, string>;
   // item_id -> the data-realeye-element-id of its element on the page
   domMarkers: Map<string, string>;
+  images: Map<string, ImagePreview>;
+  textError?: string;
 }
 
 /**
@@ -44,10 +55,10 @@ export async function getActiveTab(): Promise<chrome.tabs.Tab | undefined> {
  *
  * @param tabId The tab to scan.
  * @param mode "screen" runs extractVisibleTextBlocks; "selected" runs extractSelectedTextBlocks.
- * @returns The blocks the extractor returned (older extractors returned plain strings).
+ * @returns The extracted blocks and the document they came from.
  * @throws Error when Chrome does not allow scripts on the page (for example chrome:// pages).
  */
-export async function extractBlocks(tabId: number, mode: ScanMode): Promise<Array<ExtractedTextBlock | string>> {
+async function extractBlocks(tabId: number, mode: ScanMode) {
   const extractionFunction = (mode === "screen" ? extractVisibleTextBlocks : extractSelectedTextBlocks) as (
     ...args: unknown[]
   ) => unknown;
@@ -56,9 +67,12 @@ export async function extractBlocks(tabId: number, mode: ScanMode): Promise<Arra
       target: { tabId },
       func: extractionFunction,
     });
-    return (injection.result ?? []) as Array<ExtractedTextBlock | string>;
+    return {
+      blocks: (injection.result ?? []) as Array<ExtractedTextBlock | string>,
+      documentId: injection.documentId,
+    };
   } catch {
-    throw new Error("Chrome does not allow RealEye to scan this page.");
+    throw new ScanPageError("Chrome does not allow RealEye to scan this page.");
   }
 }
 
@@ -88,65 +102,157 @@ export function normalizeBlocks(extractedBlocks: Array<ExtractedTextBlock | stri
  * @param mode The scan mode.
  * @returns A sentence telling the user what to try.
  */
-export function noTextMessage(mode: ScanMode): string {
+export function noContentMessage(mode: ScanMode, choice: ScanChoice): string {
+  if (choice === "text_and_images") {
+    return mode === "screen"
+      ? "No eligible text or images were visible. Scroll to the page content and try again."
+      : "No eligible text or images were selected. Select webpage content and try again.";
+  }
   return mode === "screen"
     ? "No eligible visible text was found in the current viewport. Scroll to the article content and try again."
     : "No text was selected on this page. Select webpage text and try again.";
 }
 
-/**
- * Send the blocks to the server and collect the results.
- *
- * Skipped blocks (too short or too long) are not sent; they are returned as skipped items. The
- * rest go to the server in batches of MAX_ITEMS_PER_REQUEST, all with the same scan_id. If the
- * scan stops being current (cancelled or replaced), no more batches are sent.
- *
- * @param blocks The blocks found in the page.
- * @param pageUrl The page's address, sent with each request.
- * @param isCurrentScan Returns false once this scan has been cancelled or replaced.
- * @returns The results and skipped items. After a cancellation the results are incomplete.
- * @throws ApiError when a request fails (see api.ts).
- */
-export async function analyzeBlocks(
-  blocks: ScanBlock[],
-  pageUrl: string,
-  isCurrentScan: () => boolean,
+/** Only the per-scan opt-in path runs image discovery and enables image retrieval. */
+export async function scanPage(
+  tab: { id: number; url: string },
+  mode: ScanMode,
+  choice: ScanChoice,
+  signal: AbortSignal,
 ): Promise<ScanOutcome> {
-  const scanId = crypto.randomUUID();
-  const outcome: ScanOutcome = { results: [], skipped: [], texts: new Map(), domMarkers: new Map() };
-  const validBlocks = blocks.filter((block) => !block.skipped);
+  signal.throwIfAborted();
+  const extracted = await extractBlocks(tab.id, mode);
+  const blocks = normalizeBlocks(extracted.blocks);
+  signal.throwIfAborted();
 
-  // List the skipped blocks; they are shown in the results but never sent.
-  for (const block of blocks) {
-    if (!block.skipped) continue;
-    const itemId = crypto.randomUUID();
-    outcome.texts.set(itemId, block.text);
-    outcome.skipped.push({
-      item_id: itemId,
-      domMarkerId: block.id,
-      text: block.text,
-      explanation: block.skipExplanation ?? "Unable to analyze",
-    });
+  let images: ImageCandidate[] = [];
+  if (choice === "text_and_images") {
+    try {
+      const [injection] = await chrome.scripting.executeScript({
+        target: extracted.documentId
+          ? { tabId: tab.id, documentIds: [extracted.documentId] }
+          : { tabId: tab.id },
+        func: discoverImages,
+        args: [mode, MAX_IMAGES_PER_SCAN] as [ScanMode, number],
+      });
+      images = injection.result ?? [];
+    } catch {
+      throw new ScanPageError("RealEye couldn’t read images on this page. You can try a text scan.");
+    }
   }
 
-  // Send the valid blocks one batch at a time, stopping early if the scan is no longer current.
-  for (let index = 0; index < validBlocks.length && isCurrentScan(); index += MAX_ITEMS_PER_REQUEST) {
-    const batch = validBlocks.slice(index, index + MAX_ITEMS_PER_REQUEST);
-    const items = batch.map((block) => {
-      const itemId = crypto.randomUUID();
-      outcome.texts.set(itemId, block.text);
+  signal.throwIfAborted();
+  if (blocks.length === 0 && images.length === 0) throw new ScanPageError(noContentMessage(mode, choice));
+  return analyzeContent(blocks, images, tab.url, signal);
+}
+
+async function analyzeContent(
+  blocks: ScanBlock[],
+  images: ImageCandidate[],
+  pageUrl: string,
+  signal: AbortSignal,
+): Promise<ScanOutcome> {
+  const outcome: ScanOutcome = {
+    results: [],
+    skipped: [],
+    texts: new Map(),
+    domMarkers: new Map(),
+    images: new Map(),
+  };
+  const scan = { scan_id: crypto.randomUUID(), page_url: pageUrl, scan_time: new Date().toISOString() };
+  const send = (items: AnalyzeItem[], requestSignal = signal) => analyze({ ...scan, items }, requestSignal);
+  const textItems: AnalyzeItem[] = [];
+
+  for (const block of blocks) {
+    const itemId = crypto.randomUUID();
+    outcome.texts.set(itemId, block.text);
+    if (block.skipped) {
+      outcome.skipped.push({
+        item_id: itemId,
+        domMarkerId: block.id,
+        text: block.text,
+        explanation: block.skipExplanation ?? "Unable to analyze",
+      });
+    } else {
       outcome.domMarkers.set(itemId, block.id);
-      return { item_id: itemId, type: "text" as const, text: block.text };
-    });
+      textItems.push({ item_id: itemId, type: "text", text: block.text });
+    }
+  }
 
-    const response = await analyze({
-      scan_id: scanId,
-      page_url: pageUrl,
-      scan_time: new Date().toISOString(),
-      items,
-    });
+  for (let index = 0; index < textItems.length; index += MAX_ITEMS_PER_REQUEST) {
+    try {
+      const response = await send(textItems.slice(index, index + MAX_ITEMS_PER_REQUEST));
+      outcome.results.push(...response.results);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (images.length === 0) throw error;
+      outcome.textError = friendlyApiError(error);
+      break;
+    }
+  }
 
-    outcome.results.push(...response.results);
+  // A single 10 MiB image can take over 13 MiB in JSON. Send images individually so that a
+  // rejected item or an oversized request cannot discard the other image and text results.
+  const imageDigests = new Set<string>();
+  for (const image of images) {
+    signal.throwIfAborted();
+    const itemId = crypto.randomUUID();
+    let download: Awaited<ReturnType<typeof downloadImage>>;
+    try {
+      download = await downloadImage(image.url, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      outcome.images.set(itemId, { alt: image.alt });
+      outcome.skipped.push({
+        item_id: itemId,
+        domMarkerId: image.id,
+        type: "image",
+        explanation: error instanceof Error ? error.message : "Image download failed.",
+      });
+      continue;
+    }
+
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", download.bytes));
+    signal.throwIfAborted();
+    const digest = encodeImage(hash);
+    if (imageDigests.has(digest)) continue;
+    imageDigests.add(digest);
+
+    outcome.images.set(itemId, { alt: image.alt });
+    outcome.domMarkers.set(itemId, image.id);
+    let explanation: string;
+    try {
+      const uploadSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+      const response = await send(
+        [{
+          item_id: itemId,
+          type: "image",
+          mime_type: download.mimeType,
+          image_base64: encodeImage(download.bytes),
+        }],
+        uploadSignal,
+      );
+      const result = response.results.find((item) => item.item_id === itemId && item.type === "image");
+      if (result) {
+        outcome.results.push(result);
+        const thumbnail = await makeImageThumbnail(download.bytes, download.mimeType);
+        signal.throwIfAborted();
+        outcome.images.set(itemId, { alt: image.alt, thumbnail });
+        continue;
+      }
+      explanation = "The analysis service did not return a result for this image.";
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof ApiError && error.code === "no_analyzable_items") {
+        explanation = "The service could not read this image. It may exceed the supported dimensions or be damaged.";
+      } else if (error instanceof DOMException && error.name === "TimeoutError") {
+        explanation = "The image analysis request timed out.";
+      } else {
+        explanation = friendlyApiError(error);
+      }
+    }
+
+    outcome.skipped.push({ item_id: itemId, domMarkerId: image.id, type: "image", explanation });
   }
 
   return outcome;

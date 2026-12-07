@@ -1,0 +1,25 @@
+import type { ItemResult } from "./api.ts";
+
+// The backend decides which items trigger a warning. This provisional UI tier only
+// applies to the calibrated text model. Image estimates have no documented stronger cutoff.
+export const STRONG_TEXT_THRESHOLD = 0.88;
+
+export const RESULT_STATUS = {
+  strong: { label: "Strong AI indicators", icon: "▲", color: "#a32332", background: "#ffe8eb", priority: 0 },
+  possible: { label: "Possible AI-generated content", icon: "!", color: "#755000", background: "#fff3c4", priority: 1 },
+  inconclusive: { label: "No AI signs found", icon: "✓", color: "#17623b", background: "#e5f6eb", priority: 2 },
+  unable_to_analyze: { label: "Unable to assess", icon: "?", color: "#44556a", background: "#edf0f3", priority: 3 },
+} as const;
+
+export type ResultStatus = keyof typeof RESULT_STATUS;
+
+export function getResultStatus(
+  result: Pick<ItemResult, "overall_state"> & Partial<Pick<ItemResult, "type" | "classifier">>,
+): ResultStatus {
+  if (result.overall_state !== "warning") return result.overall_state;
+  const estimate = result.classifier?.estimate;
+  return result.type === "text" && result.classifier?.status === "completed" &&
+    estimate != null && estimate >= STRONG_TEXT_THRESHOLD
+    ? "strong"
+    : "possible";
+}

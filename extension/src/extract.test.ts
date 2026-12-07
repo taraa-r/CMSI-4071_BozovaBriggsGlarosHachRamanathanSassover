@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { applyRealEyeHighlights, extractSelectedTextBlocks, extractVisibleTextBlocks } from "./extract.ts";
+import { discoverImages } from "./imageDiscovery.ts";
+import { RESULT_STATUS } from "./resultStatus.ts";
 
 type StyleMap = {
   display?: string;
@@ -11,6 +13,7 @@ type StyleMap = {
   clip?: string;
   fontSize?: string;
   outline?: string;
+  outlineOffset?: string;
   boxShadow?: string;
 };
 
@@ -22,6 +25,28 @@ class FakeElement {
   private _textContent: string;
   style: StyleMap;
   rect: { top: number; left: number; width: number; height: number; right: number; bottom: number };
+  currentSrc = "";
+  src = "";
+  srcset = "";
+  alt = "";
+  naturalWidth = 100;
+  naturalHeight = 100;
+  hidden = false;
+
+  checkVisibility() {
+    for (let node: FakeElement | null = this; node; node = node.parent) {
+      if (node.style.display === "none" || node.style.visibility === "hidden" || node.style.opacity === "0") return false;
+    }
+    return true;
+  }
+
+  prepend(child: FakeElement) {
+    child.parent = this;
+    this.children.unshift(child);
+  }
+
+  focus() {}
+
   private listeners: Map<string, Array<(event: unknown) => void>> = new Map();
 
   constructor(tagName: string, parent: FakeElement | null = null, textContent = "") {
@@ -193,6 +218,10 @@ class FakeDocument {
     this.body = body;
   }
 
+  get images() {
+    return this.body.querySelectorAll("img");
+  }
+
   createElement(tagName: string): FakeElement {
     return new FakeElement(tagName);
   }
@@ -223,6 +252,7 @@ function setGlobalDom(root: FakeElement) {
       innerHeight: 600,
       scrollX: 0,
       scrollY: 0,
+      addEventListener: () => {},
       getComputedStyle: (element: FakeElement) => element.style,
     },
   });
@@ -297,7 +327,7 @@ test("injected extraction and highlight functions remain self-contained after se
 
   const highlight = new Function(`return (${applyRealEyeHighlights.toString()})`)();
   assert.doesNotThrow(() =>
-    highlight([{ item_id: "test", domMarkerId: blocks[0].id, overall_state: "warning", explanation: "Test warning" }]),
+    highlight([{ item_id: "test", domMarkerId: blocks[0].id, appearance: RESULT_STATUS.possible, explanation: "Test warning" }]),
   );
 });
 
@@ -430,11 +460,11 @@ test("applyRealEyeHighlights creates only warning overlays and a real backend ex
   setGlobalDom(body);
 
   applyRealEyeHighlights([
-    { item_id: "one", domMarkerId: "marker-one", overall_state: "warning", explanation: "Backend explanation text" },
+    { item_id: "one", domMarkerId: "marker-one", appearance: RESULT_STATUS.possible, explanation: "Backend explanation text" },
   ]);
 
   assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
-  assert.equal(paragraph.style.outline, "3px solid #d76d22");
+  assert.equal(paragraph.style.outline, `3px solid ${RESULT_STATUS.possible.color}`);
 
   const openButton = body.querySelectorAll("button").find((button) => button.textContent === "Open Explanation");
   if (!openButton) throw new Error("Open Explanation button was not created");
@@ -447,26 +477,37 @@ test("applyRealEyeHighlights creates only warning overlays and a real backend ex
 
 test("individual warning dismissal removes only its overlay and border", () => {
   const body = new FakeElement("body");
-  const first = new FakeElement("p");
+  const first = new FakeElement("img");
   const second = new FakeElement("p");
+  first.style.outline = "1px dotted blue";
+  first.style.outlineOffset = "4px";
   first.setAttribute("data-realeye-element-id", "marker-one");
   second.setAttribute("data-realeye-element-id", "marker-two");
   body.appendChild(first);
   body.appendChild(second);
   setGlobalDom(body);
 
-  applyRealEyeHighlights([
-    { item_id: "one", domMarkerId: "marker-one", overall_state: "warning", explanation: "First" },
-    { item_id: "two", domMarkerId: "marker-two", overall_state: "warning", explanation: "Second" },
-  ]);
+  const payload = [
+    { item_id: "one", domMarkerId: "marker-one", appearance: RESULT_STATUS.strong, explanation: "First" },
+    { item_id: "two", domMarkerId: "marker-two", appearance: RESULT_STATUS.possible, explanation: "Second" },
+  ];
+  applyRealEyeHighlights(payload);
+  assert.equal(first.style.outline, `3px solid ${RESULT_STATUS.strong.color}`);
 
   const dismissButtons = body.querySelectorAll("button").filter((button) => button.textContent === "Dismiss");
   assert.equal(dismissButtons.length, 2);
   dismissButtons[0].click();
 
   assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
-  assert.equal(first.style.outline, "");
-  assert.equal(second.style.outline, "3px solid #d76d22");
+  assert.equal(first.style.outline, "1px dotted blue");
+  assert.equal(first.style.outlineOffset, "4px");
+  assert.equal(second.style.outline, `3px solid ${RESULT_STATUS.possible.color}`);
+  applyRealEyeHighlights(payload);
+  assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
+  applyRealEyeHighlights([]);
+  assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 0);
+  assert.equal(second.style.outline, "");
+  assert.equal(first.style.outline, "1px dotted blue");
 });
 
 test("applying highlights repeatedly does not duplicate warning overlays", () => {
@@ -476,7 +517,7 @@ test("applying highlights repeatedly does not duplicate warning overlays", () =>
   body.appendChild(paragraph);
   setGlobalDom(body);
 
-  const payload = [{ item_id: "one", domMarkerId: "marker-one", overall_state: "warning", explanation: "Repeated" }];
+  const payload = [{ item_id: "one", domMarkerId: "marker-one", appearance: RESULT_STATUS.possible, explanation: "Repeated" }];
   applyRealEyeHighlights(payload);
   applyRealEyeHighlights(payload);
 
@@ -504,4 +545,62 @@ test("extractSelectedTextBlocks returns only the active selected text", () => {
   assert.equal(blocks[0].text, "The selected text itself must be the payload.");
   assert.equal(blocks[0].skipped, true);
   assert.equal(blocks[0].skipReason, "too_short");
+});
+
+function pageImage(parent: FakeElement, path: string) {
+  const image = parent.appendChild(new FakeElement("img"));
+  image.src = new URL(path, "https://site.test").href;
+  image.setAttribute("src", path);
+  image.alt = path;
+  return image;
+}
+
+test("image discovery uses responsive and plain lazy sources and filters decorative, hidden and duplicate images", () => {
+  const body = new FakeElement("body");
+  const responsive = pageImage(body.appendChild(new FakeElement("picture")), "/fallback.jpg");
+  responsive.currentSrc = "https://cdn.test/responsive.webp";
+  const lazy = pageImage(body, "/lazy.png");
+  pageImage(body, "/lazy.png#duplicate");
+
+  const decorative = pageImage(body, "/decorative.png");
+  decorative.setAttribute("alt", "");
+  const nav = body.appendChild(new FakeElement("nav"));
+  pageImage(nav, "/navigation.jpg");
+  const hidden = body.appendChild(new FakeElement("div"));
+  hidden.style.opacity = "0";
+  pageImage(hidden, "/hidden.jpg");
+  const tracking = pageImage(body, "/tracking.png");
+  tracking.naturalWidth = 1;
+  const icon = pageImage(body, "/icon.png");
+  icon.rect.width = 24;
+  const below = pageImage(body, "/offscreen.jpg");
+  below.rect.top = 700;
+  below.rect.bottom = 800;
+
+  setGlobalDom(body);
+  const injected = new Function(`return (${discoverImages.toString()})`)() as typeof discoverImages;
+  const candidates = injected("screen", 10);
+  assert.deepEqual(candidates.map(({ url }) => url), ["https://cdn.test/responsive.webp", lazy.src]);
+  assert.equal(candidates[0].id, responsive.getAttribute("data-realeye-element-id"));
+  assert.equal(injected("screen", 1).length, 1);
+});
+
+test("Selected Content discovers only images intersecting a nonempty selection", () => {
+  const body = new FakeElement("body");
+  const article = body.appendChild(new FakeElement("article"));
+  const selected = pageImage(article, "/selected.jpg");
+  const unrelated = pageImage(article, "/unrelated.jpg");
+  setGlobalDom(body);
+  Object.assign(window, {
+    getSelection: () => ({
+      isCollapsed: false,
+      rangeCount: 1,
+      getRangeAt: () => ({ intersectsNode: (node: FakeElement) => node === selected }),
+    }),
+  });
+
+  assert.deepEqual(discoverImages("selected", 10).map(({ url }) => url), [selected.src]);
+  assert.equal(unrelated.getAttribute("data-realeye-element-id"), null);
+  Object.assign(window, { getSelection: () => ({ isCollapsed: true, rangeCount: 1 }) });
+  assert.deepEqual(discoverImages("selected", 10), []);
 });
