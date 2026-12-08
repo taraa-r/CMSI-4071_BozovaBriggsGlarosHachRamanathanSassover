@@ -1,7 +1,8 @@
 import type { ItemResult } from "./api.ts";
 
-// The backend decides which items trigger a warning. This provisional UI tier only
-// applies to the calibrated text model. Image estimates have no documented stronger cutoff.
+// The backend decides which items trigger a warning. This provisional red tier applies only to
+// the calibrated text model: the image model has no tested stronger cutoff and more false
+// positives on modern photos (ml/image/FINAL_TEST_RESULTS.md), so image warnings stay yellow.
 export const STRONG_TEXT_THRESHOLD = 0.88;
 
 // color is the badge and label text color; meterColor fills the estimate bar and draws the

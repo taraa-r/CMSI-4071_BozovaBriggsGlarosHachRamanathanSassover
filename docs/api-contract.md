@@ -46,7 +46,7 @@ A full-page scan with more items sends several requests with the same `scan_id`.
 ```json
 {
   "scan_id": "b3f1c2e0-6a4d-4f7e-9c1a-2d8e5f0a7b11",
-  "rule_version": "rule-1.0",
+  "rule_version": "rule-1.1",
   "results": [
     {
       "item_id": "4c7d2a91-0e3b-4f6a-8b5d-91e2c7f0a3d4",
@@ -81,12 +81,13 @@ A full-page scan with more items sends several requests with the same `scan_id`.
         "estimate": 0.22,
         "estimate_kind": "model_estimate",
         "label": "human",
-        "threshold": 0.65,
-        "model_version": "image-0.1"
+        "threshold": 0.6205,
+        "model_version": "clip-mlp-20261113-0104"
       },
       "c2pa": { "status": "missing_credential" },
       "synthid": { "status": "unavailable" },
-      "limitations": ["Not all AI-generated content carries credentials or watermarks."]
+      "limitations": ["Not all AI-generated content carries credentials or watermarks."],
+      "explanation": "The model estimate (22%) is below the AI cutoff (62%). ..."
     }
   ]
 }
@@ -99,11 +100,11 @@ A full-page scan with more items sends several requests with the same `scan_id`.
 - `inconclusive` — at least one check completed, no trigger
 - `unable_to_analyze` — no check completed
 
-**`classifier.status`**: `completed` · `unsupported` (text too short/long or not English, 5.3.3.70–71 — no `estimate` returned) · `error` (model not loaded or inference failed)
+**`classifier.status`**: `completed` · `unsupported` (text too short/long or not English, 5.3.3.70–71, or an image too small for the model — no `estimate` returned) · `error` (model not loaded or inference failed)
 
-**`classifier.reason`** (only when `unsupported`): `length` (outside 200–5000 characters after whitespace is collapsed) · `language` (not English) · `not_available` (image model not released yet)
+**`classifier.reason`** (only when `unsupported`): `length` (outside 200–5000 characters after whitespace is collapsed) · `language` (not English) · `size` (image smaller than 288 pixels on its shorter side; C2PA and SynthID still run)
 
-**`classifier.estimate`** is the **calibrated** model estimate (Platt scaling), 0–1. **`threshold`** is the released cutoff on that same scale (0.8118 for `distilroberta-base-20261030-0247`); `estimate >= threshold` triggers a warning.
+**`classifier.estimate`** is the **calibrated** model estimate (Platt scaling), 0–1. **`threshold`** is the released cutoff on that same scale (0.8118 for the text model `distilroberta-base-20261030-0247`, 0.6205 for the image model `clip-mlp-20261113-0104`); `estimate >= threshold` triggers a warning. Image warnings are always the normal (yellow) level; only text has the stronger level.
 
 **`classifier.analyzed_chars` / `total_chars`**: the model reads at most the first 512 tokens. `analyzed_chars` is where the last token read ends in the text; when it is less than `total_chars`, the estimate covers only that first part, and `explanation` says so.
 
@@ -143,7 +144,7 @@ Error body:
 
 ## `GET /health`
 
-Returns `{"status": "ok", "model_loaded": true, "model_version": "distilroberta-base-20261030-0247", "rule_version": "rule-1.0"}`. `model_loaded` is `false` when the model folder is missing (see README); the server still answers, but text items can't be analyzed (a request with only text items gets `400 no_analyzable_items`).
+Returns `{"status": "ok", "model_loaded": true, "model_version": "distilroberta-base-20261030-0247", "image_model_loaded": true, "image_model_version": "clip-mlp-20261113-0104", "rule_version": "rule-1.1"}`. `model_loaded` / `model_version` describe the text model. A `*_loaded` field is `false` (and its version `null`) when that model could not be downloaded or loaded; the server still answers. Without the text model, text items can't be analyzed (a request with only text items gets `400 no_analyzable_items`); without the image model, images get `classifier.status: "error"` but still get C2PA and SynthID results.
 
 ## Not in this draft yet
 

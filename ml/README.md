@@ -51,7 +51,9 @@ The server loads the model folder from step 3 together with its `calibration.jso
 Shared code: `image/openfake.py` (reads OpenFake from Hugging Face) and `image/preprocess.py`
 (the one way every image is prepared, for training and for real use).
 
-The image model is not connected to the server yet.
+The server uses the image model `clip-mlp-20261113-0104` (`server/app/image_classifier.py`), with a
+copy of the `normalize_image` settings in `server/app/image_preprocess.py`. If `preprocess.py` changes,
+that copy must change too.
 
 ## Write-ups
 

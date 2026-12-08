@@ -1,6 +1,6 @@
 # RealEye — Progress
 
-*Last updated: December 3, 2026*
+*Last updated: December 7, 2026*
 
 ## Build plan
 
@@ -10,10 +10,10 @@
 | 1 | Agree on the API contract (`docs/api-contract.md`) | ✅ Done |
 | 2 | End-to-end skeleton with a **fake** model: popup → page text → server → results in popup | ✅ Done (tested Oct 13) |
 | 3 | Three parallel tracks (see below) | ✅ Mostly done (see "Not done yet") |
-| 4 | Replace the fake model with the real trained models | 🟡 Text model connected (Nov 7). Image model trained and tested, not connected yet |
+| 4 | Replace the fake model with the real trained models | ✅ Text model connected (Nov 7); image model connected (Dec 7). Both download from Hugging Face automatically |
 | 5 | Share links (SQLite, 7-day expiry) | Not started |
 | 6 | Testing: accessibility, keyboard, timing targets (SRS 5.4), held-out model evaluation | 🟡 Held-out evaluation done for both models; server and extension have automated tests |
-| 7 | Deploy the server on an HTTPS Linux host; package the extension | Not started |
+| 7 | Deploy the server on an HTTPS Linux host; package the extension | 🟡 Not hosted: the server runs locally, and the models download from Hugging Face automatically. Free Docker hosting on Hugging Face now needs a paid plan |
 
 ### Stage 3 tracks
 
@@ -58,11 +58,9 @@
 
 ## Not done yet
 
-- The image model is not connected to the server, and the extension doesn't extract images.
 - C2PA: the signature is verified, but the AI assertion isn't read yet. SynthID is always `unavailable`.
 - No 403 check on the request `Origin`.
-- Share links (Stage 5) and deployment (Stage 7).
-- Server URL is hard-coded to `http://127.0.0.1:8000` (local only; production must be HTTPS).
+- Share links (Stage 5). Hosting the server (Stage 7): it runs on the user's own computer for now.
 - Open items from the SRS/SDD review are listed in `docs/ARCHITECTURE_TODO.md`.
 
 ## Note

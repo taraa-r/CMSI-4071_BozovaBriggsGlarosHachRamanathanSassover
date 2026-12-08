@@ -252,7 +252,11 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
           <ImageThumbnail image={image} />
           <div>
             <strong className="image-result-name">{image?.alt || "Webpage image"}</strong>
-            {estimate == null && <p className="microcopy">Model score unavailable.</p>}
+            {estimate == null && (
+              <p className="microcopy">
+                {result?.classifier.reason === "size" ? "Image too small for the model." : "Model score unavailable."}
+              </p>
+            )}
           </div>
         </div>
       )}

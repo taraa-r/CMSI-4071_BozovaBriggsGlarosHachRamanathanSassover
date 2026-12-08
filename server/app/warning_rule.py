@@ -51,6 +51,7 @@ def evaluate(
     classifier: ClassifierFinding,
     c2pa: C2PAFinding,
     synthid: SynthIDFinding,
+    item_type: str = "text",
 ):
     """Decide one item's overall result from its three findings.
 
@@ -66,6 +67,7 @@ def evaluate(
         classifier: The text or image model finding.
         c2pa: The C2PA Content Credentials finding.
         synthid: The SynthID watermark finding.
+        item_type: "text" or "image", which decides how the explanation is worded.
 
     Returns:
         A tuple (overall_state, conflict, warning_evidence, explanation), where
@@ -105,19 +107,13 @@ def evaluate(
 
     conflict = bool(evidence) and classifier_done and not classifier_trigger
 
-    explanation = explain(
-        state,
-        classifier,
-        c2pa,
-        synthid,
-        evidence,
-    )
+    explanation = explain(item_type, classifier, c2pa, synthid, evidence)
 
     return state, conflict, evidence, explanation
 
 
 def explain(
-    state: str,
+    item_type: str,
     classifier: ClassifierFinding,
     c2pa: C2PAFinding,
     synthid: SynthIDFinding,
@@ -126,7 +122,7 @@ def explain(
     """Build the plain-language explanation shown to users (SRS 5.3.3.56).
 
     Args:
-        state: The item's overall state from evaluate() (not used in the text yet).
+        item_type: "text" or "image".
         classifier: The model finding.
         c2pa: The C2PA finding.
         synthid: The SynthID finding.
@@ -135,10 +131,10 @@ def explain(
     Returns:
         One or more sentences joined by spaces.
     """
-    # Images have no text classifier yet, so they are explained by their C2PA and SynthID
-    # results; text is explained by its model estimate or the reason it was not analyzed.
-    if classifier.reason == "not_available":
-        parts = explain_image_checks(c2pa, synthid)
+    # Text is explained by its model estimate or the reason it was not analyzed; images by their
+    # model estimate (or why there is none) and their C2PA and SynthID results.
+    if item_type == "image":
+        parts = explain_image_model(classifier, evidence) + explain_image_checks(c2pa, synthid)
     else:
         parts = explain_text_check(classifier, evidence)
 
@@ -150,6 +146,45 @@ def explain(
         parts.append("A SynthID watermark was detected.")
 
     return " ".join(parts)
+
+
+def explain_estimate(classifier: ClassifierFinding, evidence: list[str]) -> str:
+    """Compare a completed model estimate with its cutoff, in one sentence.
+
+    Args:
+        classifier: A completed model finding.
+        evidence: The methods that triggered a warning.
+
+    Returns:
+        The sentence.
+    """
+    side = "at or above" if "classifier" in evidence else "below"
+    return (
+        f"The model estimate ({percent(classifier.estimate)}) is {side} the AI cutoff "
+        f"({percent(classifier.threshold)})."
+    )
+
+
+def explain_image_model(classifier: ClassifierFinding, evidence: list[str]) -> list[str]:
+    """Explain an image item's model estimate, or why the image was not scored.
+
+    Args:
+        classifier: The image model finding.
+        evidence: The methods that triggered a warning.
+
+    Returns:
+        One sentence, or none for an image that failed validation (its error is the explanation).
+    """
+    if classifier.status == "completed" and classifier.estimate is not None:
+        return [explain_estimate(classifier, evidence)]
+    if classifier.reason == "size":
+        return [
+            "Not scored by the image model: the image is smaller than "
+            f"{config.MIN_IMAGE_MODEL_SIDE} pixels on its shorter side."
+        ]
+    if classifier.status == "error":
+        return ["Not scored: the image model is not available on the server right now."]
+    return []
 
 
 def explain_image_checks(c2pa: C2PAFinding, synthid: SynthIDFinding) -> list[str]:
@@ -189,14 +224,7 @@ def explain_text_check(classifier: ClassifierFinding, evidence: list[str]) -> li
 
     # A completed estimate is compared with the cutoff; otherwise give the reason it is missing.
     if classifier.status == "completed" and classifier.estimate is not None:
-        side = "at or above" if "classifier" in evidence else "below"
-
-        parts.append(
-            f"The model estimate "
-            f"({percent(classifier.estimate)}) is "
-            f"{side} the AI cutoff "
-            f"({percent(classifier.threshold)})."
-        )
+        parts.append(explain_estimate(classifier, evidence))
 
         # The model reads only the first part of long texts; say so when that happened.
         if (

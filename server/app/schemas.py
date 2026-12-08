@@ -80,7 +80,7 @@ class ClassifierFinding(BaseModel):
         Literal[
             "length",
             "language",
-            "not_available",
+            "size",
         ]
         | None
     ) = None

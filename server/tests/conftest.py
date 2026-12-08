@@ -1,7 +1,8 @@
-"""Shared test setup: a test client whose text model is a small stand-in.
+"""Shared test setup: a test client whose text and image models are small stand-ins.
 
-The real model is ~330 MB and not in git, so these tests replace it with FakeClassifier.
-The English check (lingua) and the image checks are the real ones.
+The real models are downloaded from Hugging Face, so these tests replace them with
+FakeClassifier and FakeImageClassifier and never download anything. The English check (lingua),
+image validation, image preparation and C2PA are the real ones.
 """
 
 import base64
@@ -38,6 +39,26 @@ class FakeClassifier:
         ]
 
 
+class FakeImageClassifier:
+    """Stands in for ImageClassifier: every image gets the same estimate."""
+
+    version = "fake-image-model"
+    cutoff = 0.6205
+
+    def __init__(self, estimate=0.3, fail=False):
+        self.estimate = estimate
+        self.fail = fail
+        self.scored = []  # how many images each predict() call received
+
+    def predict(self, images):
+        """Return the same estimate for every image, as ImageClassifier.predict would."""
+        if self.fail:
+            raise RuntimeError("image model failed")
+        self.scored.append(len(images))
+        label = "ai" if self.estimate >= self.cutoff else "human"
+        return [SimpleNamespace(estimate=self.estimate, label=label) for _ in images]
+
+
 ENGLISH = (
     "The history of the town begins with a small group of settlers who arrived by river. "
     "They built houses along the bank and planted crops in the fields nearby. Over the years the "
@@ -45,8 +66,9 @@ ENGLISH = (
 )
 SPANISH = "La historia del pueblo comienza con un grupo de familias que llegaron por el rio. " * 4
 
-# The stand-in model a test client gets unless a test asks for another one.
+# The stand-in models a test client gets unless a test asks for others.
 DEFAULT_CLASSIFIER = FakeClassifier()
+DEFAULT_IMAGE_CLASSIFIER = FakeImageClassifier()
 
 
 @pytest.fixture(autouse=True)
@@ -59,10 +81,15 @@ def reset_rate_limit():
 
 @pytest.fixture
 def make_client(monkeypatch):
-    """Return a function that builds a test client with the given stand-in model (or None)."""
+    """Return a function that builds a test client with the given stand-in models (or None)."""
 
-    def build(classifier=DEFAULT_CLASSIFIER):
+    def build(classifier=DEFAULT_CLASSIFIER, image_classifier=DEFAULT_IMAGE_CLASSIFIER):
+        # Never download models in tests.
+        monkeypatch.setattr(main, "resolve_model_dir", lambda local_dir, *_: local_dir)
         monkeypatch.setattr(main.TextClassifier, "try_load", staticmethod(lambda _dir: classifier))
+        monkeypatch.setattr(
+            main.ImageClassifier, "try_load", staticmethod(lambda _dir: image_classifier)
+        )
         return TestClient(main.app)
 
     return build

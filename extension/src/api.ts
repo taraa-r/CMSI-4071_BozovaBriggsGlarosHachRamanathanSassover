@@ -35,7 +35,7 @@ export interface ItemResult {
     label?: "ai" | "human" | null;
     threshold?: number | null;
     model_version?: string | null;
-    reason?: "length" | "language" | "not_available" | null;
+    reason?: "length" | "language" | "size" | null;
     analyzed_chars?: number | null;
     total_chars?: number | null;
   };

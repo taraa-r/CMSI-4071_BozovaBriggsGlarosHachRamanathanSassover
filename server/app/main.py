@@ -6,7 +6,10 @@ Start it from the server folder with:
 POST /analyze takes up to 10 text or image items. Each item goes through its own checks:
   text   -> length and English checks -> text model (text_classifier.py)
   image  -> image limits (image_validation.py) -> C2PA and SynthID (detector_runner.py)
+            -> size check -> image model (image_classifier.py)
 Then warning_rule.py combines each item's findings into one overall result.
+
+Both models are downloaded from Hugging Face the first time the server starts (model_files.py).
 """
 
 import logging
@@ -20,8 +23,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import config
 from .detector_runner import run_image_detectors
 from .errors import error_response, register_error_handling
+from .image_classifier import ImageClassifier
+from .image_preprocess import shorter_side
 from .image_validation import validate_image
 from .language import LanguageChecker
+from .model_files import resolve_model_dir
 from .rate_limit import check_rate_limit
 from .schemas import (
     AnalyzeItem,
@@ -38,19 +44,56 @@ from .warning_rule import evaluate
 logging.basicConfig(level=logging.INFO)
 
 
+def model_dir(local_dir, repo: str, revision: str, version: str):
+    """Find a model's folder (model_files.py), or fall back to local_dir if the download fails.
+
+    The fallback folder may not exist; the model class's try_load() then logs why and returns
+    None, so the server still starts.
+
+    Args:
+        local_dir: The local model folder setting.
+        repo: The Hugging Face repo.
+        revision: The repo commit to download.
+        version: The model folder's name in the repo.
+
+    Returns:
+        The folder to load the model from.
+    """
+    try:
+        return resolve_model_dir(local_dir, repo, revision, version)
+    except Exception as error:  # no network, wrong repo or revision
+        logging.getLogger("realeye").warning("Could not download %s: %s", version, error)
+        return local_dir
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load the text model and language detector once, when the server starts.
+    """Load the text and image models and the language detector once, when the server starts.
 
-    If the model folder is missing the server still starts: /health reports
-    model_loaded: false, and text items cannot be analyzed.
+    If a model cannot be loaded the server still starts: /health reports it as not loaded, and
+    items that need it get an "error" classifier finding.
 
-    Side effect: stores the classifier and language checker on app.state.
+    Side effect: stores the classifiers and language checker on app.state.
 
     Args:
         app: The FastAPI app.
     """
-    app.state.text_classifier = TextClassifier.try_load(config.TEXT_MODEL_DIR)
+    app.state.text_classifier = TextClassifier.try_load(
+        model_dir(
+            config.TEXT_MODEL_DIR,
+            config.TEXT_MODEL_REPO,
+            config.TEXT_MODEL_REVISION,
+            config.TEXT_MODEL_VERSION,
+        )
+    )
+    app.state.image_classifier = ImageClassifier.try_load(
+        model_dir(
+            config.IMAGE_MODEL_DIR,
+            config.IMAGE_MODEL_REPO,
+            config.IMAGE_MODEL_REVISION,
+            config.IMAGE_MODEL_VERSION,
+        )
+    )
     app.state.language = LanguageChecker()
     yield
 
@@ -73,16 +116,21 @@ register_error_handling(app)
 
 @app.get("/health")
 def health():
-    """Report whether the server is up and which text model and warning rule it uses.
+    """Report whether the server is up and which models and warning rule it uses.
 
     Returns:
-        status, model_loaded, model_version (None without a model) and rule_version.
+        status; model_loaded and model_version for the text model; image_model_loaded and
+        image_model_version for the image model (versions are None when not loaded); and
+        rule_version.
     """
-    classifier = app.state.text_classifier
+    text_classifier = app.state.text_classifier
+    image_classifier = app.state.image_classifier
     return {
         "status": "ok",
-        "model_loaded": classifier is not None,
-        "model_version": (classifier.version if classifier else None),
+        "model_loaded": text_classifier is not None,
+        "model_version": (text_classifier.version if text_classifier else None),
+        "image_model_loaded": image_classifier is not None,
+        "image_model_version": (image_classifier.version if image_classifier else None),
         "rule_version": config.RULE_VERSION,
     }
 
@@ -197,7 +245,7 @@ def item_result(
         c2pa = C2PAFinding(status=c2pa_status or "unavailable")
         synthid = SynthIDFinding(status=synthid_status or "unavailable")
 
-    state, conflict, evidence, explanation = evaluate(classifier, c2pa, synthid)
+    state, conflict, evidence, explanation = evaluate(classifier, c2pa, synthid, item.type)
 
     limitations = [config.LIMITATION]
 
@@ -223,44 +271,74 @@ def item_result(
     )
 
 
-def analyze_image(item: AnalyzeItem) -> tuple[ItemResult, bool]:
-    """Validate one image item and, if it is valid, run C2PA and SynthID on it.
+def check_image(item: AnalyzeItem) -> tuple[bytes | None, str | None, str | None, str | None]:
+    """Validate one image item and, if it is valid, run C2PA and SynthID on its original bytes.
 
     Args:
         item: An image item.
 
     Returns:
-        A tuple (result, is_valid). is_valid is False when the image failed validation.
+        (image_bytes, image_error, c2pa_status, synthid_status). A rejected image has
+        image_bytes None and the reason in image_error; a valid one has image_error None.
     """
     # Validate the image before running detectors (SRS 5.5.3).
-    image_bytes, image_error = validate_image(
-        item.image_base64,
-        item.mime_type,
-    )
-
-    # The image model is not connected yet, so images get no classifier estimate.
-    classifier = ClassifierFinding(
-        status="unsupported",
-        reason="not_available",
-    )
-
-    # A rejected image gets an item-level "unable to analyze" result.
+    image_bytes, image_error = validate_image(item.image_base64, item.mime_type)
     if image_error is not None:
-        return item_result(item, classifier, image_error=image_error), False
+        return None, image_error, None, None
 
     # Run C2PA and SynthID checks concurrently.
-    c2pa_status, synthid_status = run_image_detectors(
-        image_bytes,
-        item.mime_type,
-    )
+    c2pa_status, synthid_status = run_image_detectors(image_bytes, item.mime_type)
+    return image_bytes, None, c2pa_status, synthid_status
 
-    result = item_result(
-        item,
-        classifier,
-        c2pa_status=c2pa_status,
-        synthid_status=synthid_status,
-    )
-    return result, True
+
+def classify_images(images: dict[str, bytes]) -> dict:
+    """Return the image-model finding for each valid image, keyed by item_id.
+
+    An image is scored only if its shorter side is at least 288 px, the smallest size the model
+    was tested on; otherwise it is "unsupported" with reason "size". All scorable images go to
+    the model in one batch.
+
+    Args:
+        images: The valid images' original bytes, keyed by item_id.
+
+    Returns:
+        A dict from item_id to ClassifierFinding. Model failures are logged and give "error"
+        findings; nothing is raised.
+    """
+    classifier = app.state.image_classifier
+    findings, to_score = {}, []
+
+    for item_id, data in images.items():
+        if shorter_side(data) < config.MIN_IMAGE_MODEL_SIDE:
+            findings[item_id] = ClassifierFinding(status="unsupported", reason="size")
+        elif classifier is None:
+            # The model could not be loaded at startup.
+            findings[item_id] = ClassifierFinding(status="error")
+        else:
+            to_score.append((item_id, data))
+
+    # Score all scorable images at once.
+    if to_score:
+        try:
+            predictions = classifier.predict([data for _, data in to_score])
+        except Exception:
+            logging.getLogger("realeye").exception("Image inference failed")
+            predictions = None
+
+        # Record each image's prediction, or an error for all of them if the model failed.
+        for i, (item_id, _) in enumerate(to_score):
+            if predictions is None:
+                findings[item_id] = ClassifierFinding(status="error")
+            else:
+                findings[item_id] = ClassifierFinding(
+                    status="completed",
+                    estimate=predictions[i].estimate,
+                    label=predictions[i].label,
+                    threshold=classifier.cutoff,
+                    model_version=classifier.version,
+                )
+
+    return findings
 
 
 @app.post("/analyze", response_model=AnalyzeResponse)
@@ -295,6 +373,19 @@ def analyze(body: AnalyzeRequest, request: Request):
 
     text_findings = classify_texts([item for item in body.items if item.type == "text"])
 
+    # Validate each image and run its C2PA and SynthID checks, then score the valid images in
+    # one batch.
+    checked_images = {
+        item.item_id: check_image(item) for item in body.items if item.type == "image"
+    }
+    image_findings = classify_images(
+        {
+            item_id: image_bytes
+            for item_id, (image_bytes, image_error, _, _) in checked_images.items()
+            if image_error is None
+        }
+    )
+
     results = []
 
     # Track images that pass validation.
@@ -302,13 +393,25 @@ def analyze(body: AnalyzeRequest, request: Request):
 
     # Build each item's result, in request order.
     for item in body.items:
-        # Text was scored above; images are checked one at a time.
         if item.type == "text":
             results.append(item_result(item, text_findings[item.item_id]))
+            continue
+
+        _, image_error, c2pa_status, synthid_status = checked_images[item.item_id]
+        if image_error is not None:
+            # A rejected image is not given to the model; it gets an "unable to analyze" result.
+            classifier = ClassifierFinding(status="unsupported")
+            results.append(item_result(item, classifier, image_error=image_error))
         else:
-            result, is_valid = analyze_image(item)
-            results.append(result)
-            valid_image_count += int(is_valid)
+            results.append(
+                item_result(
+                    item,
+                    image_findings[item.item_id],
+                    c2pa_status=c2pa_status,
+                    synthid_status=synthid_status,
+                )
+            )
+            valid_image_count += 1
 
     # A valid image can be processed even when detectors
     # return unavailable or inconclusive.

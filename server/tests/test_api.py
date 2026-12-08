@@ -1,25 +1,40 @@
 """End-to-end tests for GET /health and POST /analyze."""
 
-from conftest import ENGLISH, SPANISH, FakeClassifier, image_bytes, image_item, request_body
+from conftest import (
+    ENGLISH,
+    SPANISH,
+    FakeClassifier,
+    FakeImageClassifier,
+    image_bytes,
+    image_item,
+    request_body,
+)
+
+# Large enough for the image model (at least 288 px on the shorter side).
+LARGE = (320, 300)
 
 
-def test_health_reports_the_loaded_model(client):
-    """GET /health names the loaded model and the rule version."""
+def test_health_reports_the_loaded_models(client):
+    """GET /health names the loaded models and the rule version."""
     body = client.get("/health").json()
     assert body == {
         "status": "ok",
         "model_loaded": True,
         "model_version": "fake-model",
-        "rule_version": "rule-1.0",
+        "image_model_loaded": True,
+        "image_model_version": "fake-image-model",
+        "rule_version": "rule-1.1",
     }
 
 
-def test_health_without_a_model(make_client):
+def test_health_without_models(make_client):
     """GET /health still answers when no model is loaded."""
-    with make_client(None) as client:
+    with make_client(None, None) as client:
         body = client.get("/health").json()
     assert body["model_loaded"] is False
     assert body["model_version"] is None
+    assert body["image_model_loaded"] is False
+    assert body["image_model_version"] is None
 
 
 def test_english_text_above_the_cutoff_is_a_warning(client):
@@ -114,15 +129,89 @@ def test_body_over_16_mib_is_rejected(client):
     assert response.json()["error"]["code"] == "request_too_large"
 
 
-def test_valid_image_without_credentials(client):
-    """A valid image with no C2PA credentials is inconclusive."""
-    response = client.post("/analyze", json=request_body(image_item(image_bytes())))
+def test_image_below_the_cutoff_is_inconclusive(client):
+    """A large image scored below the cutoff, with no C2PA credentials, is inconclusive."""
+    response = client.post("/analyze", json=request_body(image_item(image_bytes(size=LARGE))))
     assert response.status_code == 200
     result = response.json()["results"][0]
     assert result["overall_state"] == "inconclusive"
-    assert result["classifier"]["reason"] == "not_available"
+    assert result["classifier"] == {
+        "status": "completed",
+        "estimate": 0.3,
+        "estimate_kind": "model_estimate",
+        "label": "human",
+        "threshold": 0.6205,
+        "model_version": "fake-image-model",
+        "reason": None,
+        "analyzed_chars": None,
+        "total_chars": None,
+    }
     assert result["c2pa"]["status"] == "missing_credential"
     assert result["synthid"]["status"] == "unavailable"
+    assert result["explanation"] == (
+        "The model estimate (30%) is below the AI cutoff (62%). "
+        "No C2PA Content Credentials were found in this image. "
+        "SynthID detection is not currently available."
+    )
+
+
+def test_image_above_the_cutoff_is_a_warning(make_client):
+    """A large image scored at or above the cutoff gets a classifier warning."""
+    with make_client(image_classifier=FakeImageClassifier(estimate=0.9)) as client:
+        body = request_body(image_item(image_bytes(size=LARGE)))
+        result = client.post("/analyze", json=body).json()["results"][0]
+    assert result["overall_state"] == "warning"
+    assert result["warning_evidence"] == ["classifier"]
+    assert result["classifier"]["label"] == "ai"
+    assert result["explanation"].startswith("The model estimate (90%) is at or above")
+
+
+def test_small_image_is_not_scored_by_the_model(make_client):
+    """An image under 288 px is not given to the model, but C2PA still runs on it."""
+    image_model = FakeImageClassifier()
+    with make_client(image_classifier=image_model) as client:
+        body = request_body(image_item(image_bytes(size=(400, 287))))
+        result = client.post("/analyze", json=body).json()["results"][0]
+    assert image_model.scored == []
+    assert result["classifier"]["status"] == "unsupported"
+    assert result["classifier"]["reason"] == "size"
+    assert result["overall_state"] == "inconclusive"  # the C2PA check completed
+    assert result["explanation"].startswith(
+        "Not scored by the image model: the image is smaller than 288 pixels"
+    )
+
+
+def test_images_are_scored_in_one_batch(make_client):
+    """All large images in a request go to the model in one call."""
+    image_model = FakeImageClassifier()
+    with make_client(image_classifier=image_model) as client:
+        body = request_body(
+            image_item(image_bytes(size=LARGE)),
+            image_item(image_bytes(size=(64, 64))),
+            image_item(image_bytes("PNG", size=LARGE), "image/png"),
+        )
+        results = client.post("/analyze", json=body).json()["results"]
+    assert image_model.scored == [2]
+    assert [r["classifier"]["status"] for r in results] == ["completed", "unsupported", "completed"]
+
+
+def test_missing_image_model_gives_an_error_finding(make_client):
+    """Without an image model, images get an error finding but the request still succeeds."""
+    with make_client(image_classifier=None) as client:
+        response = client.post("/analyze", json=request_body(image_item(image_bytes(size=LARGE))))
+    assert response.status_code == 200
+    result = response.json()["results"][0]
+    assert result["classifier"]["status"] == "error"
+    assert result["overall_state"] == "inconclusive"
+    assert result["explanation"].startswith("Not scored: the image model is not available")
+
+
+def test_image_model_failure_gives_error_findings(make_client):
+    """If the image model raises, every scored image gets an error finding instead of a 500."""
+    with make_client(image_classifier=FakeImageClassifier(fail=True)) as client:
+        response = client.post("/analyze", json=request_body(image_item(image_bytes(size=LARGE))))
+    assert response.status_code == 200
+    assert response.json()["results"][0]["classifier"]["status"] == "error"
 
 
 def test_bad_image_gets_an_item_level_result(client):
