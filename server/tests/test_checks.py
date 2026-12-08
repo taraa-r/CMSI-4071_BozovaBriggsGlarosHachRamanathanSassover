@@ -36,7 +36,7 @@ def test_warning_rule(classifier, c2pa, synthid, state, conflict, evidence):
 
 
 def test_image_explanation_covers_the_model_and_the_provenance_checks():
-    """An image's explanation has the model sentence followed by its C2PA and SynthID ones."""
+    """An image's explanation has the model sentence followed by its C2PA one (no SynthID)."""
     finding = ClassifierFinding(status="completed", estimate=0.7, threshold=0.6205)
     _, _, evidence, explanation = evaluate(
         finding,
@@ -47,8 +47,7 @@ def test_image_explanation_covers_the_model_and_the_provenance_checks():
     assert evidence == ["classifier"]
     assert explanation == (
         "The model estimate (70%) is at or above the AI cutoff (62%). "
-        "No C2PA Content Credentials were found in this image. "
-        "SynthID detection is not currently available."
+        "No C2PA Content Credentials were found in this image."
     )
 
 

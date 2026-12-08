@@ -58,7 +58,7 @@
 
 ## Not done yet
 
-- C2PA: the signature is verified, but the AI assertion isn't read yet. SynthID is always `unavailable`.
+- SynthID is always `unavailable` (no detector is available to outside apps). C2PA is done: trusted credentials that say an image was made by AI trigger a warning.
 - No 403 check on the request `Origin`.
 - Share links (Stage 5). Hosting the server (Stage 7): it runs on the user's own computer for now.
 - Open items from the SRS/SDD review are listed in `docs/ARCHITECTURE_TODO.md`.

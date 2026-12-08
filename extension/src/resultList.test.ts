@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { getPageHighlightPayload, paginateRealEyeItems, sortRealEyeItems } from "./resultList.ts";
-import { getResultStatus, RESULT_STATUS } from "./resultStatus.ts";
+import { getPageHighlightPayload, getPagePositions, paginateRealEyeItems, sortRealEyeItems } from "./resultList.ts";
+import { cardExplanation, getResultStatus, RESULT_STATUS } from "./resultStatus.ts";
 import type { ItemResult } from "./api.ts";
 
 test("sortRealEyeItems puts warnings first, human results next, and skipped items last", () => {
@@ -47,7 +47,12 @@ test("getPageHighlightPayload only includes warning results on the current page"
   ];
   const payload = getPageHighlightPayload(ordered, new Map([["w1", "m-w1"]]), 0);
   assert.deepEqual(payload, [
-    { item_id: "w1", domMarkerId: "m-w1", appearance: RESULT_STATUS.possible, explanation: "Actual warning explanation" },
+    {
+      item_id: "w1",
+      domMarkerId: "m-w1",
+      appearance: RESULT_STATUS.possible,
+      explanation: "Actual warning explanation",
+    },
   ]);
 });
 
@@ -80,10 +85,11 @@ test("warning tiers preserve backend states and apply the 88% boundary only to t
 test("mixed results prioritize red, then yellow, and derive matching page highlights", () => {
   const items = [
     { item_id: "yellow", ...modelResult("image", 0.74, 0.6205) },
-    { item_id: "green", ...modelResult("image", 0.20, 0.6205) },
+    { item_id: "green", ...modelResult("image", 0.2, 0.6205) },
     { item_id: "red", ...modelResult("text", 0.88, 0.8118) },
     ...Array.from({ length: 15 }, (_, i) => ({
-      item_id: `text-${i}`, ...modelResult("text", 0.84, 0.8118),
+      item_id: `text-${i}`,
+      ...modelResult("text", 0.84, 0.8118),
     })),
   ];
   const ordered = sortRealEyeItems(items, []);
@@ -95,5 +101,52 @@ test("mixed results prioritize red, then yellow, and derive matching page highli
   assert.equal(first[1].domMarkerId, "marker-yellow");
   assert.equal(first[1].appearance.label, RESULT_STATUS.possible.label);
   const next = getPageHighlightPayload(ordered, markers, 1);
-  assert.deepEqual(next.map(({ item_id }) => item_id), ["text-13", "text-14"]);
+  assert.deepEqual(
+    next.map(({ item_id }) => item_id),
+    ["text-13", "text-14"],
+  );
+});
+
+test("cardExplanation drops the estimate sentence from image cards only", () => {
+  const explanation =
+    "The model estimate (42%) is below the AI cutoff (62%). No C2PA Content Credentials were found in this image.";
+  assert.equal(cardExplanation(explanation, true), "No C2PA Content Credentials were found in this image.");
+  assert.equal(cardExplanation(explanation, false), explanation);
+  const tooSmall = "Not scored by the image model: the image is smaller than 288 pixels on its shorter side.";
+  assert.equal(cardExplanation(tooSmall, true), tooSmall);
+});
+
+test("sortRealEyeItems lists text and images in page order within each group", () => {
+  const classified = [
+    { item_id: "text-1", overall_state: "inconclusive" as const },
+    { item_id: "text-2", overall_state: "inconclusive" as const },
+    { item_id: "image-1", type: "image" as const, overall_state: "inconclusive" as const },
+    { item_id: "text-warning", overall_state: "warning" as const },
+  ];
+  const skipped = [
+    { item_id: "skipped-image", domMarkerId: "m-skipped-image", type: "image" as const, explanation: "Failed" },
+    { item_id: "skipped-text", domMarkerId: "m-skipped-text", text: "Short", explanation: "Too short" },
+  ];
+  // On the page: text-1, image-1, skipped-text, text-2, skipped-image, text-warning.
+  const pageOrder = ["m-text-1", "m-image-1", "m-skipped-text", "m-text-2", "m-skipped-image", "m-text-warning"];
+  const domMarkers = new Map(classified.map(({ item_id }) => [item_id, `m-${item_id}`]));
+  const positions = getPagePositions(pageOrder, domMarkers, skipped);
+
+  const ordered = sortRealEyeItems(classified, skipped, positions);
+  assert.deepEqual(
+    ordered.map((entry) => (entry.kind === "skipped" ? entry.item.item_id : entry.result.item_id)),
+    ["text-warning", "text-1", "image-1", "text-2", "skipped-text", "skipped-image"],
+  );
+});
+
+test("sortRealEyeItems keeps scan order when page positions are unknown", () => {
+  const classified = [
+    { item_id: "text", overall_state: "inconclusive" as const },
+    { item_id: "image", type: "image" as const, overall_state: "inconclusive" as const },
+  ];
+  const ordered = sortRealEyeItems(classified, [], new Map([["image", 0]]));
+  assert.deepEqual(
+    ordered.map((entry) => (entry.kind === "skipped" ? entry.item.item_id : entry.result.item_id)),
+    ["image", "text"],
+  );
 });

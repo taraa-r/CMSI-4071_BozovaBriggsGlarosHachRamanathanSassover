@@ -1007,6 +1007,11 @@ export const popupStyles = `
     color: #6a7d93;
   }
 
+  /* A little space between the "Model estimate" label and the explanation under it. */
+  .result-evidence + .result-explanation {
+    margin-top: 10px;
+  }
+
   /* Keep the badge label on one line so the pill hugs its text. A label that wraps makes the pill
      as wide as the space it was given. The estimate beside it wraps onto two lines instead. */
   .result-top .badge {

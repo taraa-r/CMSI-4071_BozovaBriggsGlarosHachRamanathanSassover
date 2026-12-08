@@ -22,7 +22,11 @@ function setup(
       scripting: {
         executeScript: async (options: (typeof injected)[number]) => {
           injected.push(options);
-          return [{ documentId: "page-document", result: options.func.name === "discoverImages" ? images : blocks }];
+          // getMarkedElementOrder: the page has the images above the text.
+          const pageOrder = [...images.map((image) => image.id), ...blocks.map((block) => block.id)];
+          const results = { discoverImages: images, getMarkedElementOrder: pageOrder };
+          const result = results[options.func.name as keyof typeof results] ?? blocks;
+          return [{ documentId: "page-document", result }];
         },
       },
     },
@@ -64,7 +68,7 @@ test("text-only scan cannot discover or download images", async (context) => {
   assert.equal(outcome.results.length, 1);
   assert.equal(outcome.images.size, 0);
   assert.equal(fetchMock.mock.callCount(), 1);
-  assert.deepEqual(injected.map(({ func }) => func.name), ["extractVisibleTextBlocks"]);
+  assert.deepEqual(injected.map(({ func }) => func.name), ["extractVisibleTextBlocks", "getMarkedElementOrder"]);
 });
 
 test("image opt-in scans selected content, sends unchanged files and maps mixed results", async (context) => {
@@ -83,8 +87,11 @@ test("image opt-in scans selected content, sends unchanged files and maps mixed 
   const outcome = await scanPage(tab, "selected", "text_and_images", new AbortController().signal);
   assert.deepEqual(injected.map(({ func, args }) => [func.name, args]), [
     ["extractSelectedTextBlocks", undefined], ["discoverImages", ["selected", MAX_IMAGES_PER_SCAN]],
+    ["getMarkedElementOrder", undefined],
   ]);
   assert.deepEqual(injected[1].target, { tabId: tab.id, documentIds: ["page-document"] });
+  assert.deepEqual(injected[2].target, { tabId: tab.id, documentIds: ["page-document"] });
+  assert.deepEqual(outcome.pageOrder, ["photo.jpg", "mirror.jpg", "paragraph"]);
   assert.deepEqual(outcome.results.map((result) => result.type), ["text", "image"]);
   assert.equal(requests.length, 2);
   assert.equal(requests[0].scan_id, requests[1].scan_id);

@@ -23,7 +23,7 @@ def test_health_reports_the_loaded_models(client):
         "model_version": "fake-model",
         "image_model_loaded": True,
         "image_model_version": "fake-image-model",
-        "rule_version": "rule-1.1",
+        "rule_version": "rule-1.2",
     }
 
 
@@ -150,8 +150,7 @@ def test_image_below_the_cutoff_is_inconclusive(client):
     assert result["synthid"]["status"] == "unavailable"
     assert result["explanation"] == (
         "The model estimate (30%) is below the AI cutoff (62%). "
-        "No C2PA Content Credentials were found in this image. "
-        "SynthID detection is not currently available."
+        "No C2PA Content Credentials were found in this image."
     )
 
 

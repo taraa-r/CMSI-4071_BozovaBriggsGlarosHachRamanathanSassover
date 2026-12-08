@@ -46,7 +46,7 @@ A full-page scan with more items sends several requests with the same `scan_id`.
 ```json
 {
   "scan_id": "b3f1c2e0-6a4d-4f7e-9c1a-2d8e5f0a7b11",
-  "rule_version": "rule-1.1",
+  "rule_version": "rule-1.2",
   "results": [
     {
       "item_id": "4c7d2a91-0e3b-4f6a-8b5d-91e2c7f0a3d4",
@@ -84,10 +84,10 @@ A full-page scan with more items sends several requests with the same `scan_id`.
         "threshold": 0.6205,
         "model_version": "clip-mlp-20261113-0104"
       },
-      "c2pa": { "status": "missing_credential" },
+      "c2pa": { "status": "missing_credential", "source_type": null },
       "synthid": { "status": "unavailable" },
       "limitations": ["Not all AI-generated content carries credentials or watermarks."],
-      "explanation": "The model estimate (22%) is below the AI cutoff (62%). ..."
+      "explanation": "The model estimate (22%) is below the AI cutoff (62%). No C2PA Content Credentials were found in this image."
     }
   ]
 }
@@ -104,15 +104,17 @@ A full-page scan with more items sends several requests with the same `scan_id`.
 
 **`classifier.reason`** (only when `unsupported`): `length` (outside 200–5000 characters after whitespace is collapsed) · `language` (not English) · `size` (image smaller than 288 pixels on its shorter side; C2PA and SynthID still run)
 
-**`classifier.estimate`** is the **calibrated** model estimate (Platt scaling), 0–1. **`threshold`** is the released cutoff on that same scale (0.8118 for the text model `distilroberta-base-20261030-0247`, 0.6205 for the image model `clip-mlp-20261113-0104`); `estimate >= threshold` triggers a warning. Image warnings are always the normal (yellow) level; only text has the stronger level.
+**`classifier.estimate`** is the **calibrated** model estimate (Platt scaling), 0–1. **`threshold`** is the released cutoff on that same scale (0.8118 for the text model `distilroberta-base-20261030-0247`, 0.6205 for the image model `clip-mlp-20261113-0104`); `estimate >= threshold` triggers a warning. Image warnings are always the normal (yellow) level; only text has the stronger level. An image's `explanation` starts with its estimate sentence (or why the model skipped it), then the C2PA result; the popup's result card leaves out the estimate sentence because it shows the estimate as a bar.
 
 **`classifier.analyzed_chars` / `total_chars`**: the model reads at most the first 512 tokens. `analyzed_chars` is where the last token read ends in the text; when it is less than `total_chars`, the estimate covers only that first part, and `explanation` says so.
 
 **`explanation`**: a plain-language sentence or two explaining the overall state (5.3.3.56), safe to show to users as-is.
 
-**`c2pa.status`**: `verified_ai_assertion` · `verified_no_ai_assertion` · `missing_credential` · `invalid_credential` · `not_applicable` (text) · `unavailable` · `error`
+**`c2pa.status`**: `verified_ai_assertion` (valid credentials from a trusted signer say generative AI made all or part of the image, including an image edited from an AI one; triggers a warning) · `verified_no_ai_assertion` (valid, trusted credentials that don't say AI) · `missing_credential` · `invalid_credential` (tampered or otherwise failed validation) · `not_applicable` (text) · `unavailable` (signer not on the trust list, or the check didn't run in time) · `error`
 
-**`synthid.status`**: `detected` · `not_detected` · `not_applicable` · `unavailable` · `error`
+**`c2pa.source_type`**: for the two `verified_*` statuses, how the credentials say the image was made, as an [IPTC digital source type](https://cv.iptc.org/newscodes/digitalsourcetype/) code, such as `digitalCapture` (camera photo), `digitalCreation` (made by a person with digital tools), `trainedAlgorithmicMedia` (made by generative AI), `compositeWithTrainedAlgorithmicMedia` (edited using generative AI) or `compositeSynthetic` (includes parts made by generative AI); those last three make the status `verified_ai_assertion`. `null` otherwise, or when the credentials don't give one. `explanation` says it in plain words.
+
+**`synthid.status`**: `detected` · `not_detected` · `not_applicable` · `unavailable` · `error`. For now always `unavailable` for images, because no SynthID detector is available to outside apps; it is not mentioned in `explanation` and the popup doesn't show it.
 
 **`warning_evidence`**: list of which methods triggered the warning — any of `classifier`, `c2pa`, `synthid` (5.3.1.28).
 
@@ -144,7 +146,7 @@ Error body:
 
 ## `GET /health`
 
-Returns `{"status": "ok", "model_loaded": true, "model_version": "distilroberta-base-20261030-0247", "image_model_loaded": true, "image_model_version": "clip-mlp-20261113-0104", "rule_version": "rule-1.1"}`. `model_loaded` / `model_version` describe the text model. A `*_loaded` field is `false` (and its version `null`) when that model could not be downloaded or loaded; the server still answers. Without the text model, text items can't be analyzed (a request with only text items gets `400 no_analyzable_items`); without the image model, images get `classifier.status: "error"` but still get C2PA and SynthID results.
+Returns `{"status": "ok", "model_loaded": true, "model_version": "distilroberta-base-20261030-0247", "image_model_loaded": true, "image_model_version": "clip-mlp-20261113-0104", "rule_version": "rule-1.2"}`. `model_loaded` / `model_version` describe the text model. A `*_loaded` field is `false` (and its version `null`) when that model could not be downloaded or loaded; the server still answers. Without the text model, text items can't be analyzed (a request with only text items gets `400 no_analyzable_items`); without the image model, images get `classifier.status: "error"` but still get C2PA and SynthID results.
 
 ## Not in this draft yet
 

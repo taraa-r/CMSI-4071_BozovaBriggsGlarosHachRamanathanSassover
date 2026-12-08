@@ -21,7 +21,7 @@ import {
 import { useFocusOnViewChange, useOnboardingSettings, usePageHighlights } from "./popupEffects";
 import { popupStyles } from "./popupStyles";
 import type { ScanMode, Status } from "./popupTypes";
-import { paginateRealEyeItems, sortRealEyeItems } from "./resultList";
+import { getPagePositions, paginateRealEyeItems, sortRealEyeItems } from "./resultList";
 import { getActiveTab, scanPage, ScanPageError, type ScanChoice } from "./scan";
 import ConsentView from "./views/ConsentView";
 import HelpView from "./views/HelpView";
@@ -58,7 +58,8 @@ export default function Popup() {
 
   const orderedResults = useMemo(() => {
     if (status.kind !== "done") return [];
-    return sortRealEyeItems(status.results, status.skipped);
+    const positions = getPagePositions(status.pageOrder, status.domMarkers, status.skipped);
+    return sortRealEyeItems(status.results, status.skipped, positions);
   }, [status]);
 
   const paginatedResults = useMemo(

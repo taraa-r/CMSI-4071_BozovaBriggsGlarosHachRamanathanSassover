@@ -6,12 +6,11 @@ import type { DoneStatus } from "../popupTypes";
 import type { ImagePreview } from "../scan";
 import { RESULT_PAGE_SIZE, type SkippedDisplayItem } from "../resultList";
 import type { paginateRealEyeItems, sortRealEyeItems } from "../resultList";
-import { getResultStatus, RESULT_STATUS, type ResultStatus } from "../resultStatus";
+import { cardExplanation, getResultStatus, RESULT_STATUS, type ResultStatus } from "../resultStatus";
 
 const EVIDENCE_LABELS: Record<string, string> = {
   classifier: "Model estimate",
   c2pa: "Content credentials",
-  synthid: "Digital watermark",
 };
 
 // Characters of each item's text shown on its card.
@@ -236,7 +235,11 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
   // Round down so a yellow result just below 88% is never displayed as 88%.
   const estimate = score != null ? Math.floor(score * 10_000) / MAX_PERCENT : null;
   const imageResult = result?.type === "image" || image != null;
-  const warningEvidence = result?.warning_evidence.map((signal) => EVIDENCE_LABELS[signal] ?? signal).join(" · ");
+  // SynthID has no label: no detector is available to outside apps, so it is never shown.
+  const warningEvidence = result?.warning_evidence
+    .filter((signal) => signal in EVIDENCE_LABELS)
+    .map((signal) => EVIDENCE_LABELS[signal])
+    .join(" · ");
   // The caption under the bar: the signals behind a warning, or, on a card with no warning (such as
   // "No AI signs found"), the model whose estimate fills the bar.
   const evidence = warningEvidence || (estimate != null ? EVIDENCE_LABELS.classifier : undefined);
@@ -271,7 +274,7 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
       )}
       {evidence && <p className="result-explanation result-evidence">{evidence}</p>}
       {(imageResult || state === "unable_to_analyze") && (
-        <p className="result-explanation">{result?.explanation || explanation}</p>
+        <p className="result-explanation">{cardExplanation(result?.explanation || explanation || "", imageResult)}</p>
       )}
     </li>
   );

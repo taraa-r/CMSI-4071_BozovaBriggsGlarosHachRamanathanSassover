@@ -20,7 +20,8 @@ SYNTHID_COMPLETED = {
     "not_detected",
 }
 
-# Explanation sentences for each C2PA and SynthID status on an image item.
+# Explanation sentences for each C2PA status on an image item. SynthID gets no sentence: no
+# detector is available to outside apps, so its result is never shown to users.
 C2PA_IMAGE_EXPLANATIONS = {
     "missing_credential": "No C2PA Content Credentials were found in this image.",
     "invalid_credential": "The image contains C2PA credentials that failed validation.",
@@ -28,10 +29,31 @@ C2PA_IMAGE_EXPLANATIONS = {
     "error": "C2PA inspection encountered an error.",
 }
 
-SYNTHID_IMAGE_EXPLANATIONS = {
-    "unavailable": "SynthID detection is not currently available.",
-    "error": "SynthID detection encountered an error.",
-    "not_detected": "No SynthID watermark was detected.",
+# How verified Content Credentials say an image was made, by IPTC digital source type
+# (https://cv.iptc.org/newscodes/digitalsourcetype/). Each finishes "... say this image ...".
+# All 20 codes in the vocabulary, including the retired minorHumanEdits, softwareImage and
+# digitalArt, which older credentials may still use.
+C2PA_SOURCE_DESCRIPTIONS = {
+    "digitalCapture": "is a photo taken with a camera",
+    "computationalCapture": "is a camera photo combined from several shots, as phones do for HDR",
+    "negativeFilm": "is a scan of a film negative",
+    "positiveFilm": "is a scan of a film slide",
+    "print": "is a scan of a printed picture",
+    "minorHumanEdits": "has minor edits by a person",
+    "humanEdits": "was edited by a person, without generative AI",
+    "algorithmicallyEnhanced": "was adjusted by software, such as sharpening, without generative AI",
+    "softwareImage": "was made by computer software",
+    "digitalArt": "was made by a person with digital tools",
+    "digitalCreation": "was made by a person with digital tools, without generative AI",
+    "dataDrivenMedia": "shows data, such as a chart or a scientific image",
+    "trainedAlgorithmicMedia": "was made by generative AI",
+    "algorithmicMedia": "was made by a computer program, without generative AI",
+    "screenCapture": "is a screenshot",
+    "virtualRecording": "is a recording of a virtual event",
+    "composite": "combines several images",
+    "compositeCapture": "combines several camera photos",
+    "compositeSynthetic": "combines several images, including parts made by generative AI",
+    "compositeWithTrainedAlgorithmicMedia": "was edited using generative AI",
 }
 
 
@@ -107,7 +129,7 @@ def evaluate(
 
     conflict = bool(evidence) and classifier_done and not classifier_trigger
 
-    explanation = explain(item_type, classifier, c2pa, synthid, evidence)
+    explanation = explain(item_type, classifier, c2pa, evidence)
 
     return state, conflict, evidence, explanation
 
@@ -116,7 +138,6 @@ def explain(
     item_type: str,
     classifier: ClassifierFinding,
     c2pa: C2PAFinding,
-    synthid: SynthIDFinding,
     evidence: list[str],
 ) -> str:
     """Build the plain-language explanation shown to users (SRS 5.3.3.56).
@@ -125,25 +146,17 @@ def explain(
         item_type: "text" or "image".
         classifier: The model finding.
         c2pa: The C2PA finding.
-        synthid: The SynthID finding.
         evidence: The methods that triggered a warning.
 
     Returns:
         One or more sentences joined by spaces.
     """
     # Text is explained by its model estimate or the reason it was not analyzed; images by their
-    # model estimate (or why there is none) and their C2PA and SynthID results.
+    # model estimate (or why there is none) and their C2PA result. SynthID is not mentioned.
     if item_type == "image":
-        parts = explain_image_model(classifier, evidence) + explain_image_checks(c2pa, synthid)
+        parts = explain_image_model(classifier, evidence) + explain_image_check(c2pa)
     else:
         parts = explain_text_check(classifier, evidence)
-
-    # Mention the provenance methods that triggered the warning.
-    if "c2pa" in evidence:
-        parts.append("Verified content credentials indicate AI-generated content.")
-
-    if "synthid" in evidence:
-        parts.append("A SynthID watermark was detected.")
 
     return " ".join(parts)
 
@@ -187,27 +200,41 @@ def explain_image_model(classifier: ClassifierFinding, evidence: list[str]) -> l
     return []
 
 
-def explain_image_checks(c2pa: C2PAFinding, synthid: SynthIDFinding) -> list[str]:
-    """Explain an image item's C2PA and SynthID results.
+def explain_image_check(c2pa: C2PAFinding) -> list[str]:
+    """Explain an image item's C2PA result.
 
     Args:
         c2pa: The C2PA finding.
-        synthid: The SynthID finding.
 
     Returns:
-        Zero, one or two sentences. Statuses with nothing to say (such as a verified
-        assertion, which is explained separately as evidence) add no sentence.
+        One sentence, or none for a status with nothing to say (not_applicable).
     """
-    parts = []
-
-    # Add a sentence for each status that has one.
     if c2pa.status in C2PA_IMAGE_EXPLANATIONS:
-        parts.append(C2PA_IMAGE_EXPLANATIONS[c2pa.status])
+        return [C2PA_IMAGE_EXPLANATIONS[c2pa.status]]
+    if c2pa.status in ("verified_ai_assertion", "verified_no_ai_assertion"):
+        return [explain_source_type(c2pa)]
+    return []
 
-    if synthid.status in SYNTHID_IMAGE_EXPLANATIONS:
-        parts.append(SYNTHID_IMAGE_EXPLANATIONS[synthid.status])
 
-    return parts
+def explain_source_type(c2pa: C2PAFinding) -> str:
+    """Say how an image's verified Content Credentials say it was made.
+
+    Args:
+        c2pa: A verified C2PA finding.
+
+    Returns:
+        One sentence.
+    """
+    if c2pa.source_type is None:
+        return "This image has verified Content Credentials, but they don't say how it was made."
+    if c2pa.source_type not in C2PA_SOURCE_DESCRIPTIONS:
+        return (
+            "This image has verified Content Credentials with a source type RealEye doesn't "
+            f"recognize ({c2pa.source_type})."
+        )
+    return (
+        f"Verified Content Credentials say this image {C2PA_SOURCE_DESCRIPTIONS[c2pa.source_type]}."
+    )
 
 
 def explain_text_check(classifier: ClassifierFinding, evidence: list[str]) -> list[str]:

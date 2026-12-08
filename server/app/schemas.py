@@ -101,6 +101,10 @@ class C2PAFinding(BaseModel):
         "unavailable",
         "error",
     ]
+    # How the credentials say the image was made: an IPTC digital source type code such as
+    # "digitalCapture" (a camera photo) or "trainedAlgorithmicMedia" (generative AI). Only set for
+    # verified credentials that give one.
+    source_type: str | None = None
 
 
 class SynthIDFinding(BaseModel):

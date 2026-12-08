@@ -10,8 +10,8 @@
 // them. Each helper is short.
 //
 // Screen Scan uses extractVisibleTextBlocks and Selected Content uses extractSelectedTextBlocks.
-// applyRealEyeHighlights draws and removes webpage warning outlines.
-// Text only for now; images are not extracted yet.
+// applyRealEyeHighlights draws and removes webpage warning outlines. getMarkedElementOrder gives
+// the page order of the scanned text and images (images are found by imageDiscovery.ts).
 
 /** One piece of page text found by a scan. `id` is also set on the element as data-realeye-element-id. */
 export interface ExtractedTextBlock {
@@ -21,6 +21,19 @@ export interface ExtractedTextBlock {
   skipped?: boolean;
   skipReason?: "too_short" | "too_long";
   skipExplanation?: string;
+}
+
+/**
+ * Return the data-realeye-element-id of every element the scan marked (text blocks and images),
+ * in the order the elements appear on the page.
+ *
+ * @returns The marker ids, first on the page first.
+ */
+export function getMarkedElementOrder(): string[] {
+  return Array.from(
+    document.querySelectorAll("[data-realeye-element-id]"),
+    (node) => node.getAttribute("data-realeye-element-id") ?? "",
+  );
 }
 
 /**

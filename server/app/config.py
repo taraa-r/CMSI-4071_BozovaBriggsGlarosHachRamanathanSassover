@@ -31,7 +31,7 @@ IMAGE_MODEL_DIR = Path(
 )
 
 # Version of the warning rule in warning_rule.py. Change it whenever the rule or thresholds change.
-RULE_VERSION = "rule-1.1"
+RULE_VERSION = "rule-1.2"
 
 # Text limits, in characters after whitespace normalization (SRS 5.5.3).
 MIN_TEXT_CHARS = 200

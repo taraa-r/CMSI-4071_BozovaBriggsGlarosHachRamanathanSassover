@@ -219,7 +219,7 @@ def item_result(
     item: AnalyzeItem,
     classifier: ClassifierFinding,
     image_error: str | None = None,
-    c2pa_status: str | None = None,
+    c2pa: C2PAFinding | None = None,
     synthid_status: str | None = None,
 ) -> ItemResult:
     """Combine one item's findings into its result.
@@ -231,7 +231,7 @@ def item_result(
         item: The submitted item.
         classifier: Its model finding.
         image_error: Why the image failed validation, or None.
-        c2pa_status: The C2PA result for a valid image.
+        c2pa: The C2PA finding for a valid image.
         synthid_status: The SynthID result for a valid image.
 
     Returns:
@@ -242,7 +242,7 @@ def item_result(
         c2pa = C2PAFinding(status="not_applicable")
         synthid = SynthIDFinding(status="not_applicable")
     else:
-        c2pa = C2PAFinding(status=c2pa_status or "unavailable")
+        c2pa = c2pa or C2PAFinding(status="unavailable")
         synthid = SynthIDFinding(status=synthid_status or "unavailable")
 
     state, conflict, evidence, explanation = evaluate(classifier, c2pa, synthid, item.type)
@@ -271,14 +271,16 @@ def item_result(
     )
 
 
-def check_image(item: AnalyzeItem) -> tuple[bytes | None, str | None, str | None, str | None]:
+def check_image(
+    item: AnalyzeItem,
+) -> tuple[bytes | None, str | None, C2PAFinding | None, str | None]:
     """Validate one image item and, if it is valid, run C2PA and SynthID on its original bytes.
 
     Args:
         item: An image item.
 
     Returns:
-        (image_bytes, image_error, c2pa_status, synthid_status). A rejected image has
+        (image_bytes, image_error, c2pa, synthid_status). A rejected image has
         image_bytes None and the reason in image_error; a valid one has image_error None.
     """
     # Validate the image before running detectors (SRS 5.5.3).
@@ -287,8 +289,8 @@ def check_image(item: AnalyzeItem) -> tuple[bytes | None, str | None, str | None
         return None, image_error, None, None
 
     # Run C2PA and SynthID checks concurrently.
-    c2pa_status, synthid_status = run_image_detectors(image_bytes, item.mime_type)
-    return image_bytes, None, c2pa_status, synthid_status
+    c2pa, synthid_status = run_image_detectors(image_bytes, item.mime_type)
+    return image_bytes, None, c2pa, synthid_status
 
 
 def classify_images(images: dict[str, bytes]) -> dict:
@@ -397,7 +399,7 @@ def analyze(body: AnalyzeRequest, request: Request):
             results.append(item_result(item, text_findings[item.item_id]))
             continue
 
-        _, image_error, c2pa_status, synthid_status = checked_images[item.item_id]
+        _, image_error, c2pa, synthid_status = checked_images[item.item_id]
         if image_error is not None:
             # A rejected image is not given to the model; it gets an "unable to analyze" result.
             classifier = ClassifierFinding(status="unsupported")
@@ -407,7 +409,7 @@ def analyze(body: AnalyzeRequest, request: Request):
                 item_result(
                     item,
                     image_findings[item.item_id],
-                    c2pa_status=c2pa_status,
+                    c2pa=c2pa,
                     synthid_status=synthid_status,
                 )
             )

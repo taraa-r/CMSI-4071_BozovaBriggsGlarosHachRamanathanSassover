@@ -39,7 +39,7 @@ export interface ItemResult {
     analyzed_chars?: number | null;
     total_chars?: number | null;
   };
-  c2pa: { status: string };
+  c2pa: { status: string; source_type?: string | null };
   synthid: { status: string };
   limitations: string[];
   explanation: string;

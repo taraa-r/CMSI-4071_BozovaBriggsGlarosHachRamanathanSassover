@@ -2,7 +2,12 @@
 // extractors inside the page, and send eligible items to the server.
 
 import { analyze, ApiError, friendlyApiError, type AnalyzeItem, type ItemResult } from "./api.ts";
-import { extractSelectedTextBlocks, extractVisibleTextBlocks, type ExtractedTextBlock } from "./extract.ts";
+import {
+  extractSelectedTextBlocks,
+  extractVisibleTextBlocks,
+  getMarkedElementOrder,
+  type ExtractedTextBlock,
+} from "./extract.ts";
 import { discoverImages, type ImageCandidate } from "./imageDiscovery.ts";
 import { downloadImage, encodeImage, makeImageThumbnail } from "./imageDownload.ts";
 import type { ScanMode } from "./popupTypes";
@@ -36,6 +41,8 @@ export interface ScanOutcome {
   texts: Map<string, string>;
   // item_id -> the data-realeye-element-id of its element on the page
   domMarkers: Map<string, string>;
+  // The data-realeye-element-ids of the scanned text and images, in page order
+  pageOrder: string[];
   images: Map<string, ImagePreview>;
   textError?: string;
 }
@@ -143,7 +150,29 @@ export async function scanPage(
 
   signal.throwIfAborted();
   if (blocks.length === 0 && images.length === 0) throw new ScanPageError(noContentMessage(mode, choice));
-  return analyzeContent(blocks, images, tab.url, signal);
+  const outcome = await analyzeContent(blocks, images, tab.url, signal);
+  outcome.pageOrder = await readPageOrder(tab.id, extracted.documentId);
+  return outcome;
+}
+
+/**
+ * Read the page order of the scanned text and images, so results can be listed in that order.
+ *
+ * @param tabId The scanned tab.
+ * @param documentId The scanned document, when Chrome reported it.
+ * @returns The marker ids in page order, or an empty list if the page can't be read (for example
+ *   after it navigated away); the results then keep the order they were scanned in.
+ */
+async function readPageOrder(tabId: number, documentId?: string): Promise<string[]> {
+  try {
+    const [injection] = await chrome.scripting.executeScript({
+      target: documentId ? { tabId, documentIds: [documentId] } : { tabId },
+      func: getMarkedElementOrder,
+    });
+    return injection.result ?? [];
+  } catch {
+    return [];
+  }
 }
 
 async function analyzeContent(
@@ -157,6 +186,7 @@ async function analyzeContent(
     skipped: [],
     texts: new Map(),
     domMarkers: new Map(),
+    pageOrder: [],
     images: new Map(),
   };
   const scan = { scan_id: crypto.randomUUID(), page_url: pageUrl, scan_time: new Date().toISOString() };

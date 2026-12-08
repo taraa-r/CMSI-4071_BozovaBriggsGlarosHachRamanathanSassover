@@ -64,12 +64,12 @@ image -> format, size and dimension limits -> C2PA + SynthID (5 s limit) -->
 | `app/image_classifier.py` | Loads the image model (CLIP plus a small head) and scores images |
 | `app/image_validation.py` | Checks image format, file size, dimensions and pixel count |
 | `app/detector_runner.py` | Runs C2PA and SynthID at the same time with a shared 5-second limit |
-| `app/c2pa_check.py` | Reads and verifies C2PA Content Credentials in an image |
+| `app/c2pa_check.py` | Verifies an image's C2PA Content Credentials and reads how they say it was made (camera, by hand, AI, ...) |
 | `app/rate_limit.py` | Allows 60 requests per minute from each IP address, then returns 429 |
 | `app/warning_rule.py` | Combines an item's findings into Possible AI, inconclusive, or unable to analyze |
 | `c2pa-trust-list.pem` | Certificates of the C2PA signers the server trusts |
 | `c2pa_test.jpg` | A sample image with C2PA credentials, for manual testing |
-| `tests/` | pytest tests |
+| `tests/` | pytest tests (`c2pa_signing.py` signs test images with a throwaway certificate) |
 | `publish-models.md` | How to upload a retrained model to Hugging Face |
 
 ## Settings
@@ -88,6 +88,7 @@ Set these environment variables before starting the server to change the default
 
 ## Not finished yet
 
-- **C2PA:** the check verifies the signature but doesn't read the AI assertion yet, so it never
-  reports `verified_ai_assertion` or `verified_no_ai_assertion`.
-- **SynthID:** always `unavailable`. No authorized detector is connected.
+- **C2PA:** only credentials whose signer is on `c2pa-trust-list.pem` are trusted. Most webpage
+  images have no credentials at all, because sites usually strip them when resizing images.
+- **SynthID:** always `unavailable`. No authorized detector is available to outside apps, so it is
+  left out of the explanations users see; `detector_runner.check_synthid` is the placeholder.

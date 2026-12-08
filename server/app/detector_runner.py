@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from threading import BoundedSemaphore
 
 from .c2pa_check import check_c2pa
+from .schemas import C2PAFinding
 
 logger = logging.getLogger("realeye.detectors")
 
@@ -106,14 +107,21 @@ def run_image_detectors(image_bytes: bytes, mime_type: str):
         mime_type: Its MIME type.
 
     Returns:
-        A tuple (c2pa_status, synthid_status).
+        A tuple (c2pa_finding, synthid_status).
     """
     deadline = time.monotonic() + DETECTOR_TIMEOUT_SECONDS
 
     c2pa_future = _submit_detector(check_c2pa, image_bytes, mime_type)
     synthid_future = _submit_detector(check_synthid, image_bytes, mime_type)
 
-    c2pa_status = _get_result(c2pa_future, "C2PA", deadline)
+    c2pa_result = _get_result(c2pa_future, "C2PA", deadline)
     synthid_status = _get_result(synthid_future, "SynthID", deadline)
 
-    return c2pa_status, synthid_status
+    # check_c2pa returns a finding; a C2PA check that didn't start, timed out or failed gives a
+    # plain status instead.
+    if isinstance(c2pa_result, C2PAFinding):
+        c2pa = c2pa_result
+    else:
+        c2pa = C2PAFinding(status=c2pa_result)
+
+    return c2pa, synthid_status
