@@ -7,7 +7,6 @@ import { RESULT_STATUS } from "../resultStatus";
 interface Props {
   headingRef: RefObject<HTMLHeadingElement>;
   onReplayTutorial: () => void;
-  onBack: () => void;
 }
 
 /**
@@ -15,14 +14,13 @@ interface Props {
  *
  * @param props.headingRef Gets the view's title, which Popup focuses.
  * @param props.onReplayTutorial Called by "Replay Tutorial".
- * @param props.onBack Called by "Back".
  * @returns The help card.
  */
-export default function HelpView({ headingRef, onReplayTutorial, onBack }: Props) {
+export default function HelpView({ headingRef, onReplayTutorial }: Props) {
   return (
     <section className="help-card" aria-labelledby="realeye-help-title">
       <h2 id="realeye-help-title" ref={headingRef} tabIndex={-1}>
-        RealEye Help
+        Help
       </h2>
       <ol className="help-list">
         {HELP_STEPS.map((step) => (
@@ -50,9 +48,6 @@ export default function HelpView({ headingRef, onReplayTutorial, onBack }: Props
 
       <button type="button" className="action-button" onClick={onReplayTutorial}>
         Replay Tutorial
-      </button>
-      <button type="button" className="text-button" onClick={onBack}>
-        Back
       </button>
     </section>
   );

@@ -28,7 +28,7 @@ export const TUTORIAL_STEPS = [
   },
   {
     title: "Understanding Results",
-    body: "Yellow means possible AI signs. Red means stronger signs. Green means the checks found no warning signs. Open the explanation for more details or choose Dismiss to remove a highlight.",
+    body: "Yellow means possible AI signs. Red means stronger signs. Green means the checks found no warning signs. On the webpage, select Open Explanation on a highlighted area for more details, or Dismiss to remove it.",
   },
 ] as const;
 

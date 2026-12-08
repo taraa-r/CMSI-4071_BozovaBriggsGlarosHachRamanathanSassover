@@ -464,7 +464,7 @@ test("applyRealEyeHighlights creates only warning overlays and a real backend ex
   ]);
 
   assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
-  assert.equal(paragraph.style.outline, `3px solid ${RESULT_STATUS.possible.color}`);
+  assert.equal(paragraph.style.outline, `3px solid ${RESULT_STATUS.possible.meterColor}`);
 
   const openButton = body.querySelectorAll("button").find((button) => button.textContent === "Open Explanation");
   if (!openButton) throw new Error("Open Explanation button was not created");
@@ -492,7 +492,7 @@ test("individual warning dismissal removes only its overlay and border", () => {
     { item_id: "two", domMarkerId: "marker-two", appearance: RESULT_STATUS.possible, explanation: "Second" },
   ];
   applyRealEyeHighlights(payload);
-  assert.equal(first.style.outline, `3px solid ${RESULT_STATUS.strong.color}`);
+  assert.equal(first.style.outline, `3px solid ${RESULT_STATUS.strong.meterColor}`);
 
   const dismissButtons = body.querySelectorAll("button").filter((button) => button.textContent === "Dismiss");
   assert.equal(dismissButtons.length, 2);
@@ -501,7 +501,7 @@ test("individual warning dismissal removes only its overlay and border", () => {
   assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
   assert.equal(first.style.outline, "1px dotted blue");
   assert.equal(first.style.outlineOffset, "4px");
-  assert.equal(second.style.outline, `3px solid ${RESULT_STATUS.possible.color}`);
+  assert.equal(second.style.outline, `3px solid ${RESULT_STATUS.possible.meterColor}`);
   applyRealEyeHighlights(payload);
   assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
   applyRealEyeHighlights([]);

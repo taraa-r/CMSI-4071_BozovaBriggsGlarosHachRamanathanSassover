@@ -128,17 +128,6 @@ export default function Popup() {
     }
   }
 
-  function dismissResult(itemId: string) {
-    if (status.kind !== "done") return;
-    const images = new Map(status.images);
-    images.delete(itemId);
-    const results = status.results.filter((item) => item.item_id !== itemId);
-    const skipped = status.skipped.filter((item) => item.item_id !== itemId);
-    setStatus({ ...status, images, results, skipped });
-    setResultPage(Math.min(resultPage, paginateRealEyeItems(sortRealEyeItems(results, skipped), resultPage).totalPages - 1));
-    window.requestAnimationFrame(() => viewHeadingRef.current?.focus());
-  }
-
   /** Finish the tutorial: save that it was completed and close it. */
   async function completeTutorial() {
     await setTutorialCompleted();
@@ -187,7 +176,9 @@ export default function Popup() {
       <main className="popup-shell">
         <PopupHeader
           showHelpButton={!helpOpen && !tutorialOpen && !pendingChoice && status.kind !== "scanning"}
+          helpOpen={!tutorialOpen && !pendingChoice && helpOpen}
           onOpenHelp={() => setHelpOpen(true)}
+          onCloseHelp={() => setHelpOpen(false)}
         />
 
         {tutorialOpen && (
@@ -212,7 +203,7 @@ export default function Popup() {
         )}
 
         {!tutorialOpen && !pendingChoice && helpOpen && (
-          <HelpView headingRef={viewHeadingRef} onReplayTutorial={replayTutorial} onBack={() => setHelpOpen(false)} />
+          <HelpView headingRef={viewHeadingRef} onReplayTutorial={replayTutorial} />
         )}
 
         {!tutorialOpen && !pendingChoice && !helpOpen && (
@@ -224,6 +215,8 @@ export default function Popup() {
               disabled={!onboarding || status.kind === "scanning"}
               headingRef={status.kind === "done" ? undefined : viewHeadingRef}
             />
+
+            {status.kind === "idle" && <p className="home-note">Results are estimates and can be wrong.</p>}
 
             {status.kind === "scanning" && <ScanningCard onCancel={returnHome} />}
 
@@ -238,7 +231,6 @@ export default function Popup() {
                 setResultPage={setResultPage}
                 headingRef={viewHeadingRef}
                 onClose={returnHome}
-                onDismiss={dismissResult}
               />
             )}
           </>

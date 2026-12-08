@@ -3,8 +3,9 @@
 export const popupStyles = `
   :root {
     color-scheme: light;
-    font-family: Inter, "Segoe UI", sans-serif;
-    background: #f5f7fb;
+    /* Nunito Sans is the body font; the fonts are bundled in main.tsx. */
+    font-family: "Nunito Sans", system-ui, sans-serif;
+    background: #eef2f8;
   }
 
   * { box-sizing: border-box; }
@@ -26,7 +27,10 @@ export const popupStyles = `
   }
 
   body {
-    background: #f5f7fb;
+    background: #eef2f8;
+    /* Chrome's own style for extension pages sets the body font to the system font, which
+       would override the font set on :root, so the body font is set here too. */
+    font-family: "Nunito Sans", system-ui, sans-serif;
   }
 
   #root {
@@ -34,7 +38,7 @@ export const popupStyles = `
     max-height: 600px;
     overflow-x: hidden;
     overflow-y: auto;
-    background: linear-gradient(180deg, #f9fbff 0%, #eef3fa 100%);
+    background: linear-gradient(180deg, #f4f7fc 0%, #e9eef6 100%);
   }
 
   .popup-shell {
@@ -43,35 +47,45 @@ export const popupStyles = `
     max-height: 520px;
     overflow-x: hidden;
     overflow-y: auto;
-    padding: 10px 12px 12px;
+    padding: 18px 12px 12px;
     color: #12263f;
-    background: linear-gradient(180deg, #f9fbff 0%, #eef3fa 100%);
+    /* A light blue wash at the top, behind the header, fading out by where the card starts. */
+    background:
+      linear-gradient(180deg, rgba(29, 94, 240, 0.19) 0px, rgba(29, 94, 240, 0.08) 70px, rgba(29, 94, 240, 0) 120px),
+      linear-gradient(180deg, #f4f7fc 0%, #e9eef6 100%);
   }
 
   .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between; /* logo on the left, Help on the right */
+    gap: 12px;
     min-height: 52px;
-    margin-bottom: 6px;
+    margin-bottom: 16px;
   }
 
   .brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
   }
 
+  /* The logo is a dark blue line icon on a soft light blue tile with a pale blue outline and
+     no shadow, so it stays quiet and does not look like a button. */
   .brand-mark {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
     display: grid;
     place-items: center;
-    background: linear-gradient(135deg, #1d5ef0 0%, #5cd0ff 100%);
-    box-shadow: 0 8px 18px rgba(29, 94, 240, 0.25);
+    background: #e6efff;
+    border: 1.5px solid #c5d6f5;
+    color: #1a3d8f;
   }
 
   .brand-mark svg {
-    width: 16px;
-    height: 16px;
+    width: 30px;
+    height: 30px;
     display: block;
   }
 
@@ -80,13 +94,19 @@ export const popupStyles = `
     flex-direction: column;
   }
 
+  /* Small uppercase label above the RealEye name. */
   .eyebrow {
-    display: none;
+    margin-bottom: 2px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #5b6f8a;
   }
 
   .brand-copy h1 {
     margin: 0;
-    font-size: 19px;
+    font-size: 23px;
     line-height: 1.2;
     letter-spacing: -0.03em;
     color: #13283f;
@@ -109,19 +129,20 @@ export const popupStyles = `
   .state-card,
   .result-card,
   .error-card {
-    background: rgba(255, 255, 255, 0.82);
-    border: 1px solid rgba(18, 38, 63, 0.08);
+    /* Solid white on the blue-gray page, with a soft two-layer shadow so the card sits on it. */
+    background: #ffffff;
+    border: 1px solid rgba(18, 38, 63, 0.07);
     border-radius: 16px;
-    box-shadow: 0 10px 26px rgba(15, 33, 52, 0.05);
+    box-shadow: 0 1px 2px rgba(15, 33, 52, 0.04), 0 8px 24px rgba(15, 33, 52, 0.08);
   }
 
   .hero-card {
-    padding: 10px;
+    padding: 18px;
     margin-bottom: 8px;
   }
 
   .hero-card h2 {
-    margin-bottom: 8px;
+    margin: 0 0 16px; /* no browser top margin, so the space above matches the space below */
     font-size: 21px;
   }
 
@@ -131,8 +152,9 @@ export const popupStyles = `
   }
 
   .mode-list {
-    gap: 8px;
-    margin-top: 8px;
+    display: grid; /* without this the gap below is ignored and the options touch */
+    gap: 12px;
+    margin-top: 0;
   }
 
   .mode-option {
@@ -141,23 +163,31 @@ export const popupStyles = `
     padding: 8px 10px;
     width: 100%;
     text-align: left;
-    border: 1px solid rgba(18, 38, 63, 0.08);
+    border: 2px solid #dbe3ee;
     background: #ffffff;
-    border-radius: 12px;
+    border-radius: 18px;
     cursor: pointer;
     color: #17304c;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
   }
 
+  /* Hovering an option that isn't chosen: blue outline and a light blue fill. */
+  .mode-option:hover:not(.selected) {
+    border-color: #8fb0f5;
+    background: #f5f8ff;
+    box-shadow: 0 4px 12px rgba(29, 94, 240, 0.12);
+  }
+
+  /* The chosen option: solid blue outline, blue fill and blue icon. */
   .mode-option.selected {
-    border-color: rgba(29, 94, 240, 0.35);
-    box-shadow: 0 8px 18px rgba(29, 94, 240, 0.1);
-    background: linear-gradient(180deg, rgba(29, 94, 240, 0.04), rgba(29, 94, 240, 0.01));
+    border-color: #1d5ef0;
+    background: #eaf1ff;
+    box-shadow: 0 0 0 3px rgba(29, 94, 240, 0.18);
   }
 
-  .mode-option:hover {
-    border-color: rgba(29, 94, 240, 0.22);
-    transform: translateY(-1px);
+  .mode-option.selected .mode-icon {
+    background: #1d5ef0;
+    color: #ffffff;
   }
 
   .mode-title {
@@ -194,10 +224,11 @@ export const popupStyles = `
     min-height: 44px;
     font-size: 15px;
     border: none;
-    border-radius: 12px;
+    border-radius: 18px;
     padding: 12px 14px;
     cursor: pointer;
-    transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+    transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease,
+      filter 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
   }
 
   .action-button {
@@ -206,19 +237,29 @@ export const popupStyles = `
     box-shadow: 0 10px 20px rgba(29, 94, 240, 0.25);
   }
 
+  /* White, like the Help button, so every secondary button looks the same. */
   .secondary-button {
-    background: #edf3fb;
+    background: #ffffff;
     color: #193d63;
-    border: 1px solid rgba(18, 38, 63, 0.08);
+    border: 2px solid #c9d6e8;
   }
 
-  .action-button:hover:not(:disabled),
-  .secondary-button:hover:not(:disabled) {
-    transform: translateY(-1px);
-  }
-
+  /* Hover: the main button gets brighter with a stronger glow; the other turns blue. */
   .action-button:hover:not(:disabled) {
-    transform: translateY(-1px);
+    filter: brightness(1.15);
+    box-shadow: 0 12px 26px rgba(29, 94, 240, 0.45);
+  }
+
+  .secondary-button:hover:not(:disabled) {
+    background: #dbe7ff;
+    border-color: #1d5ef0;
+    color: #0f2f6a;
+  }
+
+  /* Pressing a button shrinks it slightly, so the click is felt. */
+  .action-button:active:not(:disabled),
+  .secondary-button:active:not(:disabled) {
+    transform: scale(0.97);
   }
 
   .action-button:disabled,
@@ -264,6 +305,15 @@ export const popupStyles = `
     font-size: 12px;
     line-height: 1.5;
     color: #5d6f84;
+  }
+
+  /* The quiet note under the home card. */
+  .home-note {
+    margin: 14px 0 0;
+    text-align: center;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #6a7d93;
   }
 
   .error-card {
@@ -351,7 +401,8 @@ export const popupStyles = `
   .scan-actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: 12px;
+    margin-top: 16px;
   }
 
   .image-result-preview {
@@ -398,7 +449,7 @@ export const popupStyles = `
   }
 
   .badge {
-    gap: 4px;
+    gap: 7px; /* room between the icon and the label */
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -462,7 +513,7 @@ export const popupStyles = `
   .tag {
     display: inline-flex;
     align-items: center;
-    padding: 5px 7px;
+    padding: 5px 12px;
     border-radius: 999px;
     font-size: 9px;
     line-height: 1.1;
@@ -528,17 +579,30 @@ export const popupStyles = `
     outline-offset: 3px;
   }
 
+  /* Help shares the secondary buttons' outline, hover and press, but is a white oval pill. */
   .help-button {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 10px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0 16px;
     font-size: 14px;
-    border: 2px solid #17304c;
+    border: 2px solid #c9d6e8;
     border-radius: 999px;
     background: #ffffff;
-    color: #17304c;
-    font-weight: 800;
+    color: #193d63;
+    font-weight: 700;
     cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease,
+      transform 0.1s ease;
+  }
+
+  .help-button:hover {
+    background: #dbe7ff;
+    border-color: #1d5ef0;
+    color: #0f2f6a;
+  }
+
+  .help-button:active {
+    transform: scale(0.97);
   }
 
   .mode-option {
@@ -633,7 +697,7 @@ export const popupStyles = `
     body,
     #root,
     .popup-shell { width: 100%; min-width: 0; max-width: 100%; }
-    .popup-shell { padding: 12px; }
+    .popup-shell { padding: 18px 12px 12px; }
     .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tutorial-actions,
     .consent-actions { grid-template-columns: 1fr; }
@@ -730,7 +794,7 @@ export const popupStyles = `
     max-height: 520px;
     overflow-x: hidden;
     overflow-y: auto;
-    padding: 10px 12px 12px;
+    padding: 18px 12px 12px;
   }
 
   #root {
@@ -739,42 +803,41 @@ export const popupStyles = `
 
   .topbar {
     min-height: 52px;
-    margin-bottom: 6px;
+    margin-bottom: 16px;
   }
 
   .brand-mark {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
+    width: 44px;
+    height: 44px;
   }
 
   .brand-mark svg {
-    width: 16px;
-    height: 16px;
+    width: 30px;
+    height: 30px;
   }
 
   .eyebrow {
-    display: none;
+    font-size: 12px;
   }
 
   .brand-copy h1 {
-    font-size: 19px;
+    font-size: 23px;
   }
 
   .help-button {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 10px;
+    min-width: 38px;
+    min-height: 38px;
+    padding: 0 16px;
     font-size: 14px;
   }
 
   .hero-card {
-    padding: 10px;
+    padding: 18px;
     margin-bottom: 8px;
   }
 
   .hero-card h2 {
-    margin-bottom: 8px;
+    margin: 0 0 16px; /* no browser top margin, so the space above matches the space below */
     font-size: 21px;
   }
 
@@ -784,8 +847,8 @@ export const popupStyles = `
   }
 
   .mode-list {
-    gap: 8px;
-    margin-top: 8px;
+    gap: 12px;
+    margin-top: 0;
   }
 
   .mode-option {
@@ -837,7 +900,7 @@ export const popupStyles = `
   .tutorial-card h2,
   .consent-card h2,
   .help-card h2 {
-    margin-bottom: 6px;
+    margin-bottom: 14px; /* room between the Help heading and the first step */
     font-size: 21px;
   }
 
@@ -867,5 +930,230 @@ export const popupStyles = `
   .error-card,
   .scanning-card {
     padding: 10px;
+  }
+
+  /* Typography. Three fonts, each with one job:
+     - Big Shoulders Display: the RealEye name only (tall, narrow and boxy).
+     - Plus Jakarta Sans: headings and option names.
+     - Outfit: button labels.
+     - Nunito Sans: body text, labels and numbers (set on :root above). */
+  button {
+    font-family: inherit; /* buttons do not inherit the page font by default */
+  }
+
+  .brand-copy h1 {
+    font-family: "Big Shoulders Display", "Arial Narrow", sans-serif;
+    font-weight: 800;
+    font-size: 32px;
+    line-height: 1;
+    letter-spacing: 0.01em;
+  }
+
+  h2,
+  h3,
+  .mode-title,
+  .error-title {
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .action-button,
+  .secondary-button,
+  .pagination-button,
+  .text-button,
+  .help-button {
+    font-family: "Outfit", system-ui, sans-serif;
+    font-weight: 600;
+  }
+
+  /* Numbers line up when they change, e.g. "Model estimate 92.41%" and the summary counts. */
+  .confidence,
+  .summary-stat strong {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A small oval button that matches the Help button, used for Close on the results. */
+  .pill-button {
+    min-height: 38px;
+    padding: 0 16px;
+    font-size: 14px;
+    border-radius: 999px;
+  }
+
+  .results-wrap .pill-button {
+    margin-top: 14px; /* room between the note above and Close */
+  }
+
+  /* Results summary: a little room above the heading, a smaller gap down to the count boxes,
+     and slightly more room under the boxes. The heading's browser margins are removed so
+     these values are the real gaps. */
+  .summary-card {
+    padding: 14px 12px 16px;
+  }
+
+  .summary-title {
+    margin-bottom: 12px;
+  }
+
+  .summary-title h3 {
+    margin: 0;
+  }
+
+  /* The small caption under the estimate bar that names what produced the result. */
+  .result-evidence {
+    margin: 6px 0 0;
+    font-size: 12px;
+    color: #6a7d93;
+  }
+
+  /* Keep the badge label on one line so the pill hugs its text. A label that wraps makes the pill
+     as wide as the space it was given. The estimate beside it wraps onto two lines instead. */
+  .result-top .badge {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .result-top .confidence {
+    min-width: 0;
+  }
+
+  /* A little more room around the content of each result card. The sides match the summary card. */
+  .result-card {
+    padding: 14px 12px;
+  }
+
+  /* Whatever ends a card adds no gap of its own, so every card has the same space at the bottom
+     as at the top. */
+  .result-card > :last-child {
+    margin-bottom: 0;
+  }
+
+  /* The quoted text from the page on each result card. */
+  .snippet {
+    font-size: 15px;
+  }
+
+  /* The note under the results: smaller text, with a slightly darker divider line above it. */
+  .disclaimer {
+    padding-top: 12px; /* space between the divider line and the note */
+    font-size: 14px;
+    border-top-color: rgba(18, 38, 63, 0.16);
+  }
+
+  /* Scan error card: a larger title, and room between the message and the Try again button. */
+  .error-title {
+    font-size: 18px;
+  }
+
+  /* Try again is the same size as the Help and Close buttons. */
+  .error-card .secondary-button {
+    margin-top: 14px;
+    min-height: 38px;
+    padding: 0 16px;
+    font-size: 14px;
+  }
+
+  /* Help page: a wider Replay Tutorial button, with more room above it. */
+  .help-card .action-button {
+    margin-top: 19px; /* merges with the 12px under the result meanings; matches the space below the button */
+    padding-left: 32px;
+    padding-right: 32px;
+    /* Centered in the card. */
+    display: block;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  /* A little more room at the top and bottom of the Help card. */
+  .help-card {
+    padding-top: 18px;
+    padding-bottom: 18px;
+  }
+
+  .tutorial-progress-dots {
+    margin-bottom: 14px;
+  }
+
+  /* Same width and gap as the Scan text / Scan with images buttons. */
+  .tutorial-actions {
+    gap: 12px;
+    padding: 0 7px;
+  }
+
+  .tutorial-progress {
+    margin-bottom: 8px;
+  }
+
+  .tutorial-copy {
+    font-size: 15px;
+  }
+
+  .help-list {
+    font-size: 15px;
+  }
+
+  .consent-card p {
+    font-size: 15px;
+  }
+
+  /* 20px of space below the Help card (8px margin plus the popup's 12px padding). Short enough
+     to fit under the header, so the popup itself never scrolls. */
+  .help-card {
+    max-height: 414px;
+    margin-bottom: 8px;
+  }
+
+  /* Same top and bottom padding as the home card. */
+  .consent-card {
+    padding-top: 18px;
+    padding-bottom: 18px;
+  }
+
+  .consent-actions {
+    gap: 14px;
+    margin-top: 18px; /* merges with the 12px under the text, so the gap is 18px */
+  }
+
+  /* The image's description from the webpage: the same size and font as the quoted text on text
+     cards, a little bolder so it reads as the image's name. */
+  .image-result-name {
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  /* Space between a result card's badge and the text or image below it. */
+  .result-card .result-top {
+    margin-bottom: 12px;
+  }
+
+  /* Image result: the thumbnail sits beside the image name, centered on it, with any note
+     ("Model score unavailable.") below the name. */
+  .image-result-preview {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 0 10px;
+    align-items: center;
+  }
+
+  .image-result-preview > div {
+    display: contents;
+  }
+
+  .image-result-preview .scan-thumbnail {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .image-result-preview .image-result-name {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .image-result-preview .microcopy {
+    grid-column: 2;
+    grid-row: 2;
   }
 `;

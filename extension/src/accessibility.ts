@@ -18,9 +18,9 @@ export const HELP_STEPS = [
   "Click the RealEye extension icon.",
   "Choose Screen Scan or Selected Content.",
   "Choose Scan text or Scan with images. Image analysis asks for permission each time.",
-  "Review the results and any warnings.",
-  "Select Open Explanation for more details.",
-  "Dismiss warnings or close the results when finished.",
+  "Review the results in the extension. Warnings are also highlighted on the webpage itself.",
+  "On the webpage, select Open Explanation on a highlighted area for more details.",
+  "Dismiss warnings on the webpage, or select Close in the extension when you are finished.",
 ] as const;
 
 /** What each result label means, shown in the Help view. */
@@ -29,5 +29,5 @@ export const RESULT_MEANINGS = {
   strongAi: "The text model found stronger signs of AI generation. Results can be wrong.",
   noAi: "The completed checks found no warning signs. AI-generated content can still receive this result.",
   unavailable: "RealEye could not complete a check or assess this item.",
-  skipped: "Text outside the 200–5,000 character range is skipped.",
+  skipped: "RealEye did not check this item, such as text outside 200–5,000 characters or an image it could not load.",
 } as const;

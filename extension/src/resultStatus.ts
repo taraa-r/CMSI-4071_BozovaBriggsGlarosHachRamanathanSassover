@@ -4,11 +4,14 @@ import type { ItemResult } from "./api.ts";
 // applies to the calibrated text model. Image estimates have no documented stronger cutoff.
 export const STRONG_TEXT_THRESHOLD = 0.88;
 
+// color is the badge and label text color; meterColor fills the estimate bar and draws the
+// webpage highlight outline. They differ only for "possible": the bar and outline use a brighter
+// warning yellow, while the text stays dark enough to read on its light yellow background.
 export const RESULT_STATUS = {
-  strong: { label: "Strong AI indicators", icon: "▲", color: "#a32332", background: "#ffe8eb", priority: 0 },
-  possible: { label: "Possible AI-generated content", icon: "!", color: "#755000", background: "#fff3c4", priority: 1 },
-  inconclusive: { label: "No AI signs found", icon: "✓", color: "#17623b", background: "#e5f6eb", priority: 2 },
-  unable_to_analyze: { label: "Unable to assess", icon: "?", color: "#44556a", background: "#edf0f3", priority: 3 },
+  strong: { label: "Strong AI indicators", icon: "▲", color: "#a32332", meterColor: "#a32332", background: "#ffe8eb", priority: 0 },
+  possible: { label: "Possible AI-generated content", icon: "!", color: "#755000", meterColor: "#c79200", background: "#fff3c4", priority: 1 },
+  inconclusive: { label: "No AI signs found", icon: "✓", color: "#17623b", meterColor: "#17623b", background: "#e5f6eb", priority: 2 },
+  unable_to_analyze: { label: "Unable to assess", icon: "?", color: "#44556a", meterColor: "#44556a", background: "#edf0f3", priority: 3 },
 } as const;
 
 export type ResultStatus = keyof typeof RESULT_STATUS;

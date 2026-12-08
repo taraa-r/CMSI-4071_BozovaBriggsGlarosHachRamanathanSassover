@@ -1,6 +1,6 @@
 // The cards shown under the scan mode picker while a scan runs and when it fails.
 
-import { SHIELD_PATH } from "./shieldPath";
+import RealEyeMark from "./RealEyeMark";
 
 /**
  * Render the "Scanning in progress" card.
@@ -38,13 +38,11 @@ export function ErrorCard({ message, onTryAgain }: ErrorCardProps) {
   return (
     <div className="error-card">
       <div className="error-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d={SHIELD_PATH} fill="currentColor" />
-        </svg>
+        <RealEyeMark size={24} />
         <span>Scan error</span>
       </div>
       <p className="microcopy">{message}</p>
-      <button type="button" className="action-button" onClick={onTryAgain}>
+      <button type="button" className="secondary-button" onClick={onTryAgain}>
         Try again
       </button>
     </div>

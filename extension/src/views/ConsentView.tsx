@@ -12,18 +12,20 @@ interface Props {
 }
 
 export default function ConsentView({ pendingScanMode, includeImages, firstScan, headingRef, onContinue, onCancel }: Props) {
-  const scope = pendingScanMode === "screen" ? "visible on the page" : "in your webpage selection";
+  const scope = pendingScanMode === "screen" ? "visible" : "selected";
   return (
     <section className="consent-card" role="dialog" aria-modal="true" aria-labelledby="realeye-consent-title">
       <h2 id="realeye-consent-title" ref={headingRef} tabIndex={-1}>
         {firstScan ? "Before the first scan" : "Allow image analysis?"}
       </h2>
-      <p>RealEye sends the page address and eligible text {scope} to the RealEye analysis service.</p>
-      {includeImages && (
+      {includeImages ? (
         <p>
-          RealEye will download up to {MAX_IMAGES_PER_SCAN} eligible images {scope} and send the original
-          files, including any embedded information, to check for signs of AI generation.
+          RealEye sends the page address, {scope} text and up to {MAX_IMAGES_PER_SCAN} {scope} images to its
+          analysis service. Images are sent as the original files, including any embedded information. RealEye
+          does not save any of it.
         </p>
+      ) : (
+        <p>RealEye sends the page address and {scope} text to its analysis service. It does not save any of it.</p>
       )}
       <div className="consent-actions">
         <button type="button" className="action-button" onClick={onContinue}>

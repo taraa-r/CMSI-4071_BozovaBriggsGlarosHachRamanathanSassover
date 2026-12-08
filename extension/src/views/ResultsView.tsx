@@ -33,7 +33,6 @@ interface Props {
   setResultPage: Dispatch<SetStateAction<number>>;
   headingRef: RefObject<HTMLHeadingElement>;
   onClose: () => void;
-  onDismiss: (itemId: string) => void;
 }
 
 /**
@@ -56,7 +55,6 @@ export default function ResultsView({
   setResultPage,
   headingRef,
   onClose,
-  onDismiss,
 }: Props) {
   return (
     <div className="results-wrap">
@@ -73,7 +71,6 @@ export default function ResultsView({
                 key={item.item_id}
                 image={status.images.get(item.item_id)}
                 explanation={item.explanation}
-                onDismiss={() => onDismiss(item.item_id)}
               />
             ) : (
               <SkippedResultCard key={item.item_id} item={item} texts={status.texts} />
@@ -86,7 +83,6 @@ export default function ResultsView({
               result={result}
               text={previewText(status.texts, result.item_id)}
               image={status.images.get(result.item_id)}
-              onDismiss={result.type === "image" ? () => onDismiss(result.item_id) : undefined}
             />
           );
         })}
@@ -102,9 +98,9 @@ export default function ResultsView({
       )}
 
       <div className="disclaimer">
-        AI detection can be wrong. Missing credentials or watermarks do not prove that a person created this content.
+        Results are estimates and can be wrong.
       </div>
-      <button type="button" className="secondary-button" onClick={onClose}>
+      <button type="button" className="secondary-button pill-button" onClick={onClose}>
         Close
       </button>
     </div>
@@ -161,7 +157,7 @@ function SummaryCard({ status, headingRef }: { status: DoneStatus; headingRef: R
         </div>
         <div className="summary-stat">
           <strong>{summary.skipped + summary.unable}</strong>
-          <span>Unassessed</span>
+          <span>Not checked</span>
         </div>
       </div>
     </section>
@@ -232,16 +228,18 @@ interface ResultCardProps {
   text?: string;
   image?: ImagePreview;
   explanation?: string;
-  onDismiss?: () => void;
 }
 
-function ResultCard({ result, text, image, explanation, onDismiss }: ResultCardProps) {
+function ResultCard({ result, text, image, explanation }: ResultCardProps) {
   const state = result ? getResultStatus(result) : "unable_to_analyze";
   const score = result?.classifier.estimate;
   // Round down so a yellow result just below 88% is never displayed as 88%.
   const estimate = score != null ? Math.floor(score * 10_000) / MAX_PERCENT : null;
   const imageResult = result?.type === "image" || image != null;
-  const evidence = result?.warning_evidence.map((signal) => EVIDENCE_LABELS[signal] ?? signal).join(" · ");
+  const warningEvidence = result?.warning_evidence.map((signal) => EVIDENCE_LABELS[signal] ?? signal).join(" · ");
+  // The caption under the bar: the signals behind a warning, or, on a card with no warning (such as
+  // "No AI signs found"), the model whose estimate fills the bar.
+  const evidence = warningEvidence || (estimate != null ? EVIDENCE_LABELS.classifier : undefined);
 
   return (
     <li className="result-card">
@@ -263,23 +261,13 @@ function ResultCard({ result, text, image, explanation, onDismiss }: ResultCardP
         <div className="meter" aria-hidden="true">
           <span style={{
             width: `${Math.min(MAX_PERCENT, Math.max(MIN_METER_PERCENT, estimate))}%`,
-            background: RESULT_STATUS[state].color,
+            background: RESULT_STATUS[state].meterColor,
           }} />
         </div>
       )}
-      {evidence && <p className="result-explanation">{evidence}</p>}
+      {evidence && <p className="result-explanation result-evidence">{evidence}</p>}
       {(imageResult || state === "unable_to_analyze") && (
         <p className="result-explanation">{result?.explanation || explanation}</p>
-      )}
-      {onDismiss && (
-        <button
-          type="button"
-          className="pagination-button"
-          aria-label={`Dismiss result for ${image?.alt || "webpage image"}`}
-          onClick={onDismiss}
-        >
-          Dismiss
-        </button>
       )}
     </li>
   );

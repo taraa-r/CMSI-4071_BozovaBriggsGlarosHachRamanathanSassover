@@ -98,7 +98,7 @@ export function applyRealEyeHighlights(
   highlights: Array<{
     domMarkerId: string;
     item_id: string;
-    appearance: { label: string; icon: string; color: string; background: string };
+    appearance: { label: string; icon: string; color: string; meterColor: string; background: string };
     explanation: string;
   }>,
 ): void {
@@ -115,10 +115,24 @@ export function applyRealEyeHighlights(
   const listeners = new AbortController();
   page.realEyeHighlightListeners = listeners;
 
-  const LABEL_STYLE: Partial<CSSStyleDeclaration> = {
+  // The label and buttons share one white floating panel. It sits in the bottom-left corner of
+  // the highlighted block so the start of the text (which the results panel quotes) stays readable.
+  const PANEL_STYLE: Partial<CSSStyleDeclaration> = {
     position: "absolute",
     left: "6px",
-    top: "4px",
+    background: "#ffffff",
+    border: "1px solid rgba(18, 38, 63, 0.08)",
+    borderRadius: "14px",
+    padding: "6px 8px 8px",
+    boxShadow: "0 1px 2px rgba(15, 33, 52, 0.06), 0 8px 24px rgba(15, 33, 52, 0.18)",
+    pointerEvents: "auto",
+  };
+  // Space between the panel and the block's bottom edge.
+  const PANEL_INSET = 6;
+  // Space below the block when the panel does not fit inside, clearing the 3px outline drawn 2px outside it.
+  const PANEL_GAP = 10;
+  const LABEL_STYLE: Partial<CSSStyleDeclaration> = {
+    display: "inline-block",
     padding: "4px 8px",
     borderRadius: "999px",
     fontSize: "13px",
@@ -127,23 +141,26 @@ export function applyRealEyeHighlights(
     whiteSpace: "nowrap",
   };
   const ACTIONS_STYLE: Partial<CSSStyleDeclaration> = {
-    position: "absolute",
-    left: "6px",
-    top: "34px",
+    marginTop: "6px",
     display: "flex",
-    gap: "6px",
+    gap: "8px",
     flexWrap: "wrap",
   };
   const PILL_BUTTON_STYLE: Partial<CSSStyleDeclaration> = {
     background: "#ffffff",
     color: "#17304c",
-    border: "1px solid rgba(23, 48, 76, 0.18)",
-    padding: "6px 8px",
+    border: "2px solid #93a5bd",
+    boxShadow: "0 1px 3px rgba(15, 33, 52, 0.16), 0 4px 10px rgba(15, 33, 52, 0.26)",
+    padding: "7px 14px",
     borderRadius: "999px",
     fontSize: "13px",
     minHeight: "32px",
     fontWeight: "700",
     cursor: "pointer",
+  };
+  const PILL_BUTTON_HOVER_STYLE: Partial<CSSStyleDeclaration> = {
+    background: "#dbe7ff",
+    borderColor: "#1d5ef0",
   };
   const EXPLANATION_STYLE: Partial<CSSStyleDeclaration> = {
     position: "fixed",
@@ -161,16 +178,6 @@ export function applyRealEyeHighlights(
     fontSize: "15px",
     lineHeight: "1.5",
     fontFamily: "Inter, Segoe UI, sans-serif",
-  };
-  const EXPLANATION_DISMISS_STYLE: Partial<CSSStyleDeclaration> = {
-    marginTop: "10px",
-    background: "#edf3fb",
-    border: "1px solid rgba(23, 48, 76, 0.12)",
-    borderRadius: "999px",
-    padding: "6px 10px",
-    fontSize: "11px",
-    fontWeight: "700",
-    cursor: "pointer",
   };
 
   /**
@@ -212,6 +219,11 @@ export function applyRealEyeHighlights(
     button.textContent = text;
     button.setAttribute("aria-label", ariaLabel);
     setStyles(button, PILL_BUTTON_STYLE);
+    // Inline styles cannot use :hover, so swap in the popup's blue hover colors by hand.
+    button.addEventListener("mouseenter", () => setStyles(button, PILL_BUTTON_HOVER_STYLE));
+    button.addEventListener("mouseleave", () =>
+      setStyles(button, { background: PILL_BUTTON_STYLE.background, borderColor: "#93a5bd" }),
+    );
     return button;
   };
 
@@ -236,10 +248,9 @@ export function applyRealEyeHighlights(
         : "No explanation was provided by the analysis service.";
     explanation.appendChild(heading);
     explanation.appendChild(body);
-    const dismissBox = document.createElement("button");
-    dismissBox.type = "button";
-    dismissBox.textContent = "Dismiss";
-    setStyles(dismissBox, EXPLANATION_DISMISS_STYLE);
+    // Same look as the Open Explanation and Dismiss buttons on the highlight.
+    const dismissBox = createPillButton("Dismiss", "Close this explanation");
+    dismissBox.style.marginTop = "10px";
     dismissBox.addEventListener("click", () => {
       explanation.remove();
       trigger.focus();
@@ -250,10 +261,10 @@ export function applyRealEyeHighlights(
   };
 
   function drawHighlight(node: HTMLElement, highlight: Highlight) {
-    const { color, background, label: statusLabel, icon } = highlight.appearance;
+    const { color, meterColor, background, label: statusLabel, icon } = highlight.appearance;
     node.setAttribute("data-realeye-original-outline", node.style.outline || "");
     node.setAttribute("data-realeye-original-outline-offset", node.style.outlineOffset || "");
-    node.style.outline = `3px solid ${color}`;
+    node.style.outline = `3px solid ${meterColor}`;
     node.style.outlineOffset = "2px";
 
     const overlay = document.createElement("div");
@@ -261,7 +272,7 @@ export function applyRealEyeHighlights(
     setStyles(overlay, {
       position: "fixed",
       pointerEvents: "none",
-      border: `2px solid ${color}`,
+      border: `2px solid ${meterColor}`,
       borderRadius: "8px",
       zIndex: OVERLAY_Z_INDEX,
     });
@@ -272,10 +283,10 @@ export function applyRealEyeHighlights(
     symbol.textContent = `${icon} `;
     symbol.setAttribute("aria-hidden", "true");
     label.prepend(symbol);
-    setStyles(label, { ...LABEL_STYLE, background, color });
+    setStyles(label, { ...LABEL_STYLE, background, color, border: `2px solid ${color}` });
 
     const actions = document.createElement("div");
-    setStyles(actions, { ...ACTIONS_STYLE, pointerEvents: "auto" });
+    setStyles(actions, ACTIONS_STYLE);
 
     const openButton = createPillButton("Open Explanation", "Open explanation for this warning");
     openButton.addEventListener("click", () => {
@@ -295,8 +306,11 @@ export function applyRealEyeHighlights(
 
     actions.appendChild(openButton);
     actions.appendChild(dismissButton);
-    overlay.appendChild(label);
-    overlay.appendChild(actions);
+    const panel = document.createElement("div");
+    setStyles(panel, PANEL_STYLE);
+    panel.appendChild(label);
+    panel.appendChild(actions);
+    overlay.appendChild(panel);
     document.body.appendChild(overlay);
 
     function positionOverlay() {
@@ -312,6 +326,12 @@ export function applyRealEyeHighlights(
         width: `${Math.max(right - left, MIN_OVERLAY_WIDTH)}px`,
         height: `${Math.max(bottom - top, MIN_OVERLAY_HEIGHT)}px`,
       });
+      // Inside the bottom-left corner of the visible part of the block; just below it if the
+      // block is too short to hold the panel.
+      const fitsInside = bottom - top >= panel.offsetHeight + PANEL_INSET * 2;
+      setStyles(panel, fitsInside
+        ? { top: "auto", bottom: `${PANEL_INSET}px` }
+        : { top: `calc(100% + ${PANEL_GAP}px)`, bottom: "auto" });
     }
     positionOverlay();
     window.addEventListener("scroll", positionOverlay, { capture: true, signal: positionListeners.signal });
