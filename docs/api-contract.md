@@ -46,7 +46,7 @@ A full-page scan with more items sends several requests with the same `scan_id`.
 ```json
 {
   "scan_id": "b3f1c2e0-6a4d-4f7e-9c1a-2d8e5f0a7b11",
-  "rule_version": "rule-1.2",
+  "rule_version": "rule-1.3",
   "results": [
     {
       "item_id": "4c7d2a91-0e3b-4f6a-8b5d-91e2c7f0a3d4",
@@ -100,6 +100,8 @@ A full-page scan with more items sends several requests with the same `scan_id`.
 - `inconclusive` — at least one check completed, no trigger
 - `unable_to_analyze` — no check completed
 
+A completed check is a classifier estimate, a C2PA result of `verified_ai_assertion` or `verified_no_ai_assertion`, or a SynthID result of `detected` or `not_detected`. `missing_credential` does not count: most images have no credentials, so finding none says nothing about how an image was made. An image the model can't score (too small, or the model is unavailable) with no credentials is `unable_to_analyze`.
+
 **`classifier.status`**: `completed` · `unsupported` (text too short/long or not English, 5.3.3.70–71, or an image too small for the model — no `estimate` returned) · `error` (model not loaded or inference failed)
 
 **`classifier.reason`** (only when `unsupported`): `length` (outside 200–5000 characters after whitespace is collapsed) · `language` (not English) · `size` (image smaller than 288 pixels on its shorter side; C2PA and SynthID still run)
@@ -131,6 +133,7 @@ A full-page scan with more items sends several requests with the same `scan_id`.
 | `422` | `invalid_request` | The body doesn't match the request format, including more than 10 items | 5.3.3.69 |
 | `429` | `rate_limit_exceeded` | Over 60 requests/minute from one IP; includes `Retry-After` header | 5.3.3.73 |
 | `500` | `server_error` | Unexpected server error | |
+| `503` | `model_unavailable` | No item could be analyzed because the request has text and the text model isn't loaded (it failed to download or load at startup). Takes precedence over `no_analyzable_items`. | 5.3.3.19 |
 
 An image outside the format or size limits (5.3.3.72) does not fail the request: that item comes back
 `unable_to_analyze` with the reason in `explanation`, and the other items are analyzed as usual.
@@ -146,7 +149,7 @@ Error body:
 
 ## `GET /health`
 
-Returns `{"status": "ok", "model_loaded": true, "model_version": "distilroberta-base-20261030-0247", "image_model_loaded": true, "image_model_version": "clip-mlp-20261113-0104", "rule_version": "rule-1.2"}`. `model_loaded` / `model_version` describe the text model. A `*_loaded` field is `false` (and its version `null`) when that model could not be downloaded or loaded; the server still answers. Without the text model, text items can't be analyzed (a request with only text items gets `400 no_analyzable_items`); without the image model, images get `classifier.status: "error"` but still get C2PA and SynthID results.
+Returns `{"status": "ok", "model_loaded": true, "model_version": "distilroberta-base-20261030-0247", "image_model_loaded": true, "image_model_version": "clip-mlp-20261113-0104", "rule_version": "rule-1.3"}`. `model_loaded` / `model_version` describe the text model. A `*_loaded` field is `false` (and its version `null`) when that model could not be downloaded or loaded; the server still answers. Without the text model, text items can't be analyzed (a request with nothing else to analyze gets `503 model_unavailable`); without the image model, images get `classifier.status: "error"` but still get C2PA and SynthID results.
 
 ## Not in this draft yet
 

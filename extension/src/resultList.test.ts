@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { getPageHighlightPayload, getPagePositions, paginateRealEyeItems, sortRealEyeItems } from "./resultList.ts";
-import { cardExplanation, getResultStatus, RESULT_STATUS } from "./resultStatus.ts";
+import { cardExplanation, getResultStatus, imageModelUnavailable, RESULT_STATUS, shorten } from "./resultStatus.ts";
 import type { ItemResult } from "./api.ts";
 
 test("sortRealEyeItems puts warnings first, human results next, and skipped items last", () => {
@@ -149,4 +149,21 @@ test("sortRealEyeItems keeps scan order when page positions are unknown", () => 
     ordered.map((entry) => (entry.kind === "skipped" ? entry.item.item_id : entry.result.item_id)),
     ["image", "text"],
   );
+});
+
+test("shorten adds an ellipsis only when it cuts the text", () => {
+  assert.equal(shorten("Short caption", 120), "Short caption");
+  assert.equal(shorten("x".repeat(120), 120), "x".repeat(120));
+  assert.equal(shorten("A long caption that goes on", 12), "A long capt…");
+  assert.equal(shorten("Cut at a space here", 10), "Cut at a…");
+});
+
+test("imageModelUnavailable is true only when an image has an image model error", () => {
+  const result = (type: "text" | "image", status: "completed" | "unsupported" | "error") => ({
+    type,
+    classifier: { status, estimate_kind: "model_estimate" as const },
+  });
+  assert.equal(imageModelUnavailable([result("image", "completed"), result("image", "error")]), true);
+  assert.equal(imageModelUnavailable([result("image", "unsupported"), result("text", "error")]), false);
+  assert.equal(imageModelUnavailable([]), false);
 });

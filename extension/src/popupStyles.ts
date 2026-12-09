@@ -295,9 +295,15 @@ export const popupStyles = `
   }
 
   .status-copy {
+    margin: 0;
     font-size: 13px;
     font-weight: 600;
     color: #1a3553;
+  }
+
+  /* The note under "Scanning in progress...", with room before the Cancel button. */
+  .scanning-card .microcopy {
+    margin: 0 0 14px;
   }
 
   .microcopy {
@@ -320,6 +326,12 @@ export const popupStyles = `
     border-color: rgba(181, 42, 42, 0.12);
     background: rgba(255, 249, 249, 0.9);
     margin-top: 12px;
+  }
+
+  /* A problem with part of a finished scan, between the summary and the results. The summary
+     card's bottom margin gives the space above it. */
+  .error-card.results-notice {
+    margin: 0 0 10px;
   }
 
   .error-title {
@@ -1122,8 +1134,12 @@ export const popupStyles = `
 
   /* The image's description from the webpage: the same size and font as the quoted text on text
      cards, a little bolder so it reads as the image's name. */
+  /* At most 4 lines: a longer description is cut where the 4th line runs out, with "…". */
   .image-result-name {
-    display: block;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    overflow: hidden;
     font-size: 15px;
     font-weight: 600;
     line-height: 1.4;

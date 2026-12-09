@@ -6,7 +6,16 @@ import type { DoneStatus } from "../popupTypes";
 import type { ImagePreview } from "../scan";
 import { RESULT_PAGE_SIZE, type SkippedDisplayItem } from "../resultList";
 import type { paginateRealEyeItems, sortRealEyeItems } from "../resultList";
-import { cardExplanation, getResultStatus, RESULT_STATUS, type ResultStatus } from "../resultStatus";
+import {
+  cardExplanation,
+  getResultStatus,
+  IMAGE_MODEL_UNAVAILABLE_MESSAGE,
+  imageModelUnavailable,
+  RESULT_STATUS,
+  shorten,
+  type ResultStatus,
+} from "../resultStatus";
+import RealEyeMark from "./RealEyeMark";
 
 const EVIDENCE_LABELS: Record<string, string> = {
   classifier: "Model estimate",
@@ -59,7 +68,10 @@ export default function ResultsView({
     <div className="results-wrap">
       <SummaryCard status={status} headingRef={headingRef} />
 
-      {status.textError && <p className="microcopy">Text scan incomplete. {status.textError}</p>}
+      {status.textError && <ResultsNotice title="Text scan incomplete" message={status.textError} />}
+      {imageModelUnavailable(status.results) && (
+        <ResultsNotice title="Image scan incomplete" message={IMAGE_MODEL_UNAVAILABLE_MESSAGE} />
+      )}
       {orderedResults.length === 0 && <p className="microcopy">No results to show.</p>}
       <ul className="result-list">
         {paginatedResults.items.map((entry) => {
@@ -175,6 +187,25 @@ function previewText(texts: Map<string, string>, itemId: string): string {
 }
 
 /**
+ * Render a red notice above the results for a problem with part of the scan.
+ *
+ * @param props.title The notice's title, e.g. "Text scan incomplete".
+ * @param props.message What went wrong and what to do.
+ * @returns The notice.
+ */
+function ResultsNotice({ title, message }: { title: string; message: string }) {
+  return (
+    <div className="error-card results-notice" role="status">
+      <div className="error-title">
+        <RealEyeMark size={24} />
+        <span>{title}</span>
+      </div>
+      <p>{message}</p>
+    </div>
+  );
+}
+
+/**
  * Render the card for a block that was not sent because of its length.
  *
  * @param props.item The skipped block.
@@ -188,7 +219,7 @@ function SkippedResultCard({ item, texts }: { item: SkippedDisplayItem; texts: M
       <div className="result-top">
         <span className="badge skipped">Skipped</span>
       </div>
-      {preview && <p className="snippet">“{preview.slice(0, PREVIEW_CHARS)}”</p>}
+      {preview && <p className="snippet">“{shorten(preview, PREVIEW_CHARS)}”</p>}
       <div className="meta">
         <span className="tag neutral">{item.explanation}</span>
       </div>
@@ -263,7 +294,7 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
           </div>
         </div>
       )}
-      {text && <p className="snippet">“{text.slice(0, PREVIEW_CHARS)}”</p>}
+      {text && <p className="snippet">“{shorten(text, PREVIEW_CHARS)}”</p>}
       {estimate != null && (
         <div className="meter" aria-hidden="true">
           <span style={{

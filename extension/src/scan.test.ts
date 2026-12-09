@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import type { AnalyzeRequest, ItemResult } from "./api.ts";
+import { ApiError, type AnalyzeRequest, type ItemResult } from "./api.ts";
 import type { ImageCandidate } from "./imageDiscovery.ts";
-import { MAX_IMAGES_PER_SCAN, scanPage } from "./scan.ts";
+import { MAX_IMAGES_PER_SCAN, scanPage, UNANALYZED_TEXT_EXPLANATION } from "./scan.ts";
 
 const tab = { id: 1, url: "https://page.test/" };
 const candidate = (name: string): ImageCandidate => ({ id: name, alt: name, url: new URL(name, tab.url).href });
@@ -180,13 +180,33 @@ test("a text API error preserves image results in the same scan", async (context
     if (!String(url).endsWith("/analyze")) return new Response(jpeg);
     const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
     if (request.items[0].type === "text") {
-      return Response.json({ error: { code: "no_analyzable_items" } }, { status: 400 });
+      return Response.json({ error: { code: "internal_error" } }, { status: 500 });
     }
     return success(request);
   });
   const outcome = await scanPage(tab, "screen", "text_and_images", new AbortController().signal);
   assert.ok(outcome.textError);
   assert.equal(outcome.results[0].type, "image");
+});
+
+test("text the server can't analyze (e.g. not English) is unable to analyze, not a scan error", async (context) => {
+  const blocks = Array.from({ length: 12 }, (_, index) => ({ ...text, id: `paragraph-${index}` }));
+  const { fetchMock } = setup(context, [], async (_url, init) => {
+    const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
+    // The first batch of 10 is all French; the second batch is English.
+    if (request.items.length === 10) {
+      return Response.json({ error: { code: "no_analyzable_items" } }, { status: 400 });
+    }
+    return success(request);
+  }, blocks);
+  const outcome = await scanPage(tab, "screen", "text", new AbortController().signal);
+  assert.equal(fetchMock.mock.callCount(), 2);
+  assert.equal(outcome.textError, undefined);
+  assert.equal(outcome.results.length, 12);
+  const unanalyzed = outcome.results.slice(0, 10);
+  assert.ok(unanalyzed.every((result) => result.overall_state === "unable_to_analyze"));
+  assert.ok(unanalyzed.every((result) => result.explanation === UNANALYZED_TEXT_EXPLANATION));
+  assert.deepEqual(outcome.results.slice(10).map((result) => result.overall_state), ["warning", "warning"]);
 });
 
 test("text-only scanning keeps 10-item batches and skips invalid-length text", async (context) => {
@@ -224,3 +244,21 @@ test("an oversized response without a Content-Length is stopped during download"
   assert.match(outcome.skipped[0].explanation, /10 MiB/);
   assert.equal(cancelled, true);
 });
+
+for (const [label, blocks] of [["with text", [text]], ["with only images", []]] as const) {
+  test(`an unreachable server fails a scan with images ${label}, like a text-only scan`, async (context) => {
+    setup(
+      context,
+      [candidate("photo.jpg")],
+      async (url) => {
+        if (String(url).endsWith("/analyze")) throw new TypeError("Failed to fetch");
+        return new Response(jpeg);
+      },
+      [...blocks],
+    );
+    await assert.rejects(
+      scanPage(tab, "screen", "text_and_images", new AbortController().signal),
+      (error) => error instanceof ApiError && error.status === null,
+    );
+  });
+}

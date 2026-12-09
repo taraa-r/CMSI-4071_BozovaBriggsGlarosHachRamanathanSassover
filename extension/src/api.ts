@@ -82,6 +82,9 @@ const INVALID_RESPONSE_MESSAGE = "The server returned an invalid response.";
 export function friendlyApiError(error: unknown): string {
   // A failed request: choose the message by status code, then by error code.
   if (error instanceof ApiError) {
+    if (error.code === "model_unavailable") {
+      return "The RealEye server's text model isn't loaded. Restart the server, and check that it can reach Hugging Face.";
+    }
     switch (error.status) {
       case null:
         return SERVICE_UNAVAILABLE_MESSAGE;

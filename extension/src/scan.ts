@@ -120,6 +120,44 @@ export function noContentMessage(mode: ScanMode, choice: ScanChoice): string {
     : "No text was selected on this page. Select webpage text and try again.";
 }
 
+/**
+ * Whether a request failed because the RealEye server couldn't be reached at all (not started,
+ * or the network is down), rather than with an error response.
+ * @param error The error the request threw.
+ * @returns True if the server couldn't be reached.
+ */
+function serverUnreachable(error: unknown): boolean {
+  return error instanceof ApiError && error.status === null;
+}
+
+/**
+ * Shown for a text the server rejected along with the rest of its batch. The extension already
+ * left out text of the wrong length, and a missing model gets its own error (model_unavailable),
+ * so the reason is the language. Same wording as the server's per-item explanation.
+ */
+export const UNANALYZED_TEXT_EXPLANATION = "Not analyzed: the text does not appear to be English.";
+
+/**
+ * An "unable to analyze" result for a text in a batch the server rejected as having nothing it
+ * could analyze (no_analyzable_items).
+ * @param itemId The text's item id.
+ * @returns A result shaped like the server's.
+ */
+function unanalyzedText(itemId: string): ItemResult {
+  return {
+    item_id: itemId,
+    type: "text",
+    overall_state: "unable_to_analyze",
+    conflict: false,
+    warning_evidence: [],
+    classifier: { status: "unsupported", estimate_kind: "model_estimate" },
+    c2pa: { status: "not_applicable" },
+    synthid: { status: "not_applicable" },
+    limitations: [],
+    explanation: UNANALYZED_TEXT_EXPLANATION,
+  };
+}
+
 /** Only the per-scan opt-in path runs image discovery and enables image retrieval. */
 export async function scanPage(
   tab: { id: number; url: string },
@@ -210,12 +248,21 @@ async function analyzeContent(
   }
 
   for (let index = 0; index < textItems.length; index += MAX_ITEMS_PER_REQUEST) {
+    const batch = textItems.slice(index, index + MAX_ITEMS_PER_REQUEST);
     try {
-      const response = await send(textItems.slice(index, index + MAX_ITEMS_PER_REQUEST));
+      const response = await send(batch);
       outcome.results.push(...response.results);
     } catch (error) {
       signal.throwIfAborted();
-      if (images.length === 0) throw error;
+      // The server rejects a batch in which no text could be analyzed because none of it is
+      // English. Show each of its texts as unable to analyze and go on with the next batch.
+      if (error instanceof ApiError && error.code === "no_analyzable_items") {
+        outcome.results.push(...batch.map((item) => unanalyzedText(item.item_id)));
+        continue;
+      }
+      // An unreachable server fails the whole scan, as a text-only scan does, instead of
+      // listing every image as unable to assess.
+      if (images.length === 0 || serverUnreachable(error)) throw error;
       outcome.textError = friendlyApiError(error);
       break;
     }
@@ -273,6 +320,7 @@ async function analyzeContent(
       explanation = "The analysis service did not return a result for this image.";
     } catch (error) {
       signal.throwIfAborted();
+      if (serverUnreachable(error)) throw error;
       if (error instanceof ApiError && error.code === "no_analyzable_items") {
         explanation = "The service could not read this image. It may exceed the supported dimensions or be damaged.";
       } else if (error instanceof DOMException && error.name === "TimeoutError") {

@@ -23,7 +23,7 @@ def test_health_reports_the_loaded_models(client):
         "model_version": "fake-model",
         "image_model_loaded": True,
         "image_model_version": "fake-image-model",
-        "rule_version": "rule-1.2",
+        "rule_version": "rule-1.3",
     }
 
 
@@ -83,11 +83,12 @@ def test_request_with_nothing_analyzable_is_rejected(client):
 
 
 def test_missing_model_makes_text_unanalyzable(make_client):
-    """Without a model, a text-only request has nothing analyzable (400)."""
+    """Without a text model, a text-only request gets 503 model_unavailable, in any language."""
     with make_client(None) as client:
-        response = client.post("/analyze", json=request_body({"type": "text", "text": ENGLISH}))
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "no_analyzable_items"
+        for text in (ENGLISH, SPANISH):
+            response = client.post("/analyze", json=request_body({"type": "text", "text": text}))
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "model_unavailable"
 
 
 def test_empty_request_is_rejected(client):
@@ -174,7 +175,8 @@ def test_small_image_is_not_scored_by_the_model(make_client):
     assert image_model.scored == []
     assert result["classifier"]["status"] == "unsupported"
     assert result["classifier"]["reason"] == "size"
-    assert result["overall_state"] == "inconclusive"  # the C2PA check completed
+    # C2PA ran but found no credentials, which says nothing, so no check completed.
+    assert result["overall_state"] == "unable_to_analyze"
     assert result["explanation"].startswith(
         "Not scored by the image model: the image is smaller than 288 pixels"
     )
@@ -201,7 +203,7 @@ def test_missing_image_model_gives_an_error_finding(make_client):
     assert response.status_code == 200
     result = response.json()["results"][0]
     assert result["classifier"]["status"] == "error"
-    assert result["overall_state"] == "inconclusive"
+    assert result["overall_state"] == "unable_to_analyze"
     assert result["explanation"].startswith("Not scored: the image model is not available")
 
 

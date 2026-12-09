@@ -2,7 +2,8 @@ import type { AnalyzeItem } from "./api.ts";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 12_000;
-const FORMATS_MESSAGE = "Use a JPEG, PNG or still WebP image.";
+const FORMATS_MESSAGE =
+  "RealEye can't check this type of image. It can only check JPEG, PNG and still (non-animated) WebP images.";
 type ImageMime = NonNullable<AnalyzeItem["mime_type"]>;
 
 class ImageDownloadError extends Error {}
@@ -16,7 +17,9 @@ function detectMime(bytes: Uint8Array): ImageMime {
   if (startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8)) {
     // The VP8X feature flags follow the four-byte chunk tag and four-byte length.
     if (startsWith([0x56, 0x50, 0x38, 0x58], 12) && (bytes[20] & 0x02)) {
-      throw new ImageDownloadError("Animated WebP images are unsupported.");
+      throw new ImageDownloadError(
+        "Animated WebP images are unsupported. RealEye can only check JPEG, PNG and still WebP images.",
+      );
     }
     return "image/webp";
   }

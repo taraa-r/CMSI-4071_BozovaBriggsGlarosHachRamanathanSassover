@@ -356,8 +356,9 @@ def analyze(body: AnalyzeRequest, request: Request):
 
     Returns:
         The results, in the same order as the items, or an error response: 429 over the rate
-        limit (SRS 5.3.3.73), 400 for an empty request (SRS 5.3.3.3), and 400 when no item
-        could be analyzed (SRS 5.3.3.19).
+        limit (SRS 5.3.3.73), 400 for an empty request (SRS 5.3.3.3), 503 when no item could be
+        analyzed because the text model isn't loaded, and 400 when no item could be analyzed for
+        another reason (SRS 5.3.3.19).
     """
     # Check the request limit before running detectors.
     rate_limit_response = check_rate_limit(request)
@@ -422,6 +423,16 @@ def analyze(body: AnalyzeRequest, request: Request):
     analyzable = valid_image_count > 0 or any(
         result.classifier.status == "completed" for result in results
     )
+
+    # Nothing could be analyzed because the text model isn't loaded (it failed to download or
+    # load at startup). Say so, so the extension doesn't blame the text itself.
+    has_text = any(item.type == "text" for item in body.items)
+    if not analyzable and has_text and app.state.text_classifier is None:
+        return error_response(
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            "model_unavailable",
+            "The text model is not loaded on the server.",
+        )
 
     # Nothing in the request could be analyzed (SRS 5.3.3.19).
     if not analyzable:

@@ -566,6 +566,9 @@ test("image discovery uses responsive and plain lazy sources and filters decorat
   decorative.setAttribute("alt", "");
   const nav = body.appendChild(new FakeElement("nav"));
   pageImage(nav, "/navigation.jpg");
+  pageImage(body.appendChild(new FakeElement("header")), "/site-banner.jpg");
+  const article = body.appendChild(new FakeElement("article"));
+  const lead = pageImage(article.appendChild(new FakeElement("header")), "/lead-photo.jpg");
   const hidden = body.appendChild(new FakeElement("div"));
   hidden.style.opacity = "0";
   pageImage(hidden, "/hidden.jpg");
@@ -580,9 +583,28 @@ test("image discovery uses responsive and plain lazy sources and filters decorat
   setGlobalDom(body);
   const injected = new Function(`return (${discoverImages.toString()})`)() as typeof discoverImages;
   const candidates = injected("screen", 10);
-  assert.deepEqual(candidates.map(({ url }) => url), ["https://cdn.test/responsive.webp", lazy.src]);
+  assert.deepEqual(candidates.map(({ url }) => url), ["https://cdn.test/responsive.webp", lazy.src, lead.src]);
   assert.equal(candidates[0].id, responsive.getAttribute("data-realeye-element-id"));
   assert.equal(injected("screen", 1).length, 1);
+});
+
+test("image discovery keeps a captioned lead photo with an empty alt in an article header", () => {
+  const body = new FakeElement("body");
+  const header = body.appendChild(new FakeElement("article")).appendChild(new FakeElement("header"));
+  const figure = header.appendChild(new FakeElement("figure"));
+  const photo = pageImage(figure.appendChild(new FakeElement("picture")), "/lead.jpg");
+  photo.currentSrc = "https://cdn.test/lead.jpg";
+  photo.alt = "";
+  photo.setAttribute("alt", "");
+  figure.appendChild(new FakeElement("figcaption", null, "The Speaker walks to a vote."));
+  const uncaptioned = pageImage(body.appendChild(new FakeElement("figure")), "/spacer.jpg");
+  uncaptioned.alt = "";
+  uncaptioned.setAttribute("alt", "");
+
+  setGlobalDom(body);
+  assert.deepEqual(discoverImages("screen", 10), [
+    { id: photo.getAttribute("data-realeye-element-id"), url: "https://cdn.test/lead.jpg", alt: "The Speaker walks to a vote." },
+  ]);
 });
 
 test("Selected Content discovers only images intersecting a nonempty selection", () => {

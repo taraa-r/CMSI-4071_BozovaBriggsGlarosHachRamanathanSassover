@@ -62,3 +62,14 @@ test("friendlyApiError gives a short offline-server message for network failures
   const message = friendlyApiError(new ApiError(null, null, "Service unavailable"));
   assert.equal(message, "Service unavailable. Start the RealEye backend and try again.");
 });
+
+test("friendlyApiError says when the server's text model isn't loaded", () => {
+  const message = friendlyApiError(
+    new ApiError(503, "model_unavailable", "The text model is not loaded on the server."),
+  );
+  assert.match(message, /text model isn't loaded/);
+  assert.equal(
+    friendlyApiError(new ApiError(503, "other", "x")),
+    "The RealEye server encountered an error. Please try again.",
+  );
+});

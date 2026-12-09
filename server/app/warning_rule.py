@@ -8,11 +8,12 @@ from .schemas import (
 )
 
 # Results that count as a completed check. Invalid, unavailable, error, and not-applicable
-# results do not count on their own.
+# results do not count on their own. Neither does a missing credential: most images online have
+# none, so finding none says nothing about how an image was made. An image the model can't score
+# and that has no credentials is therefore unable to analyze, not inconclusive.
 C2PA_COMPLETED = {
     "verified_ai_assertion",
     "verified_no_ai_assertion",
-    "missing_credential",
 }
 
 SYNTHID_COMPLETED = {

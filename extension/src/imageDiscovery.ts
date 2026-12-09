@@ -16,7 +16,7 @@ export function discoverImages(mode: ScanMode, limit: number): ImageCandidate[] 
   }
 
   const excluded =
-    "nav, header, footer, aside, form, button, [role=navigation], [role=banner], " +
+    "nav, footer, aside, form, button, [role=navigation], [role=banner], " +
     "[role=contentinfo], [role=button], [role=presentation], [role=none], [aria-hidden=true], " +
     "[hidden], .icon, .logo, .avatar, .ads";
   const seen = new Set<string>();
@@ -25,7 +25,13 @@ export function discoverImages(mode: ScanMode, limit: number): ImageCandidate[] 
   for (const image of document.images) {
     if (images.length >= limit) break;
     if (ranges.length > 0 && !ranges.some((range) => range.intersectsNode(image))) continue;
-    if (image.closest(excluded) || image.getAttribute("alt") === "") continue;
+    // An empty alt marks a decorative image, except for a captioned photo: sites such as the New
+    // York Times leave the alt empty because the caption already describes the photo.
+    const caption = image.closest("figure")?.querySelector("figcaption")?.textContent?.trim() ?? "";
+    if (image.closest(excluded) || (image.getAttribute("alt") === "" && !caption)) continue;
+    // Leave out the site's own header (logos, banners), but keep an article's header: news sites
+    // such as the New York Times put the lead photo there, next to the headline.
+    if (image.closest("header")?.closest("article, main, [role=main]") === null) continue;
     // Allow meaningful photos while leaving out small interface graphics and stretched tracking pixels.
     const rect = image.getBoundingClientRect();
     if (
@@ -52,7 +58,11 @@ export function discoverImages(mode: ScanMode, limit: number): ImageCandidate[] 
 
     const id = `realeye-image-${Math.random().toString(36).slice(2)}`;
     image.setAttribute("data-realeye-element-id", id);
-    images.push({ id, url: url?.href ?? null, alt: image.alt.trim().slice(0, 120) });
+    // Keep enough of a long description to fill the result card's 4 lines (the card cuts it
+    // there with "…"), ending with an ellipsis if it's cut here.
+    const description = image.alt.trim() || caption;
+    const alt = description.length <= 300 ? description : `${description.slice(0, 299).trimEnd()}…`;
+    images.push({ id, url: url?.href ?? null, alt });
   }
 
   return images;

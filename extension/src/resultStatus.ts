@@ -61,6 +61,30 @@ export function getResultStatus(
 // The server's estimate sentence, e.g. "The model estimate (42%) is below the AI cutoff (62%)."
 const ESTIMATE_SENTENCE = /^The model estimate \(\d+%\) is (?:at or above|below) the AI cutoff \(\d+%\)\.\s*/;
 
+/** Shown above the results when the image model couldn't score the scan's images. */
+export const IMAGE_MODEL_UNAVAILABLE_MESSAGE =
+  "The RealEye server's image model isn't available, so images were checked only for Content Credentials. Restart the server, and check that it can reach Hugging Face.";
+
+/**
+ * Whether the image model failed to score any image in the scan. The server gives an image
+ * classifier "error" when the model isn't loaded or fails while scoring.
+ * @param results The scan's results.
+ * @returns True if at least one image has an image model error.
+ */
+export function imageModelUnavailable(results: Pick<ItemResult, "type" | "classifier">[]): boolean {
+  return results.some((result) => result.type === "image" && result.classifier.status === "error");
+}
+
+/**
+ * Shorten text for a result card, ending with an ellipsis when anything was cut.
+ * @param text The text to shorten.
+ * @param maxChars The most characters to keep, including the ellipsis.
+ * @returns The text, or its start followed by "…".
+ */
+export function shorten(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
 /**
  * The explanation shown on a popup result card. Image cards leave out the estimate sentence because
  * the bar above already shows the estimate; the page's explanation box still shows it.

@@ -2,23 +2,29 @@
 
 Changes needed for the code to match the SRS and the SDD architecture. Check items off as they're done.
 
-## 1. Extension permissions and server address
+## 1. Extension permissions
 
-**Files:** `extension/public/manifest.json`, `extension/src/api.ts`
-**SRS:** 5.3.1.41 (permission scope), 5.5.2.2 (HTTPS for all API communication)
+**Files:** `extension/public/manifest.json`
+**SRS:** 5.3.1.41 (permission scope)
 
 | | Now | Target |
 |---|---|---|
-| Required permissions | `activeTab`, `scripting`, `storage` | `activeTab`, `scripting`, `storage`, `clipboardWrite` |
-| Server host permission | `http://127.0.0.1:8000/*` | The RealEye HTTPS service, e.g. `https://<realeye-host>/*` |
-| Image origins | None | HTTP and HTTPS image origins as **optional** host permissions only, requested when the user clicks "Allow image access" |
-| `API_URL` in `api.ts` | `http://127.0.0.1:8000` | The HTTPS service address for releases. Keep localhost only for development, e.g. chosen with a build-time setting. |
+| Required permissions | `activeTab`, `scripting`, `storage` | No change |
+| Image origins | `http://*/*` and `https://*/*` as **required** host permissions | Done (required instead of optional; see below) |
 
 - [x] Add `storage` to `permissions`
-- [ ] Add `clipboardWrite` to `permissions`
-- [ ] Add the HTTPS server host to `host_permissions`
-- [ ] Add `optional_host_permissions` for `http://*/*` and `https://*/*` (image origins)
-- [ ] Make the API address configurable: localhost for development, HTTPS for releases
+- [x] Add `http://*/*` and `https://*/*` to `host_permissions` so images on separate image servers can be downloaded
+
+Not applicable while the server runs on the user's own computer (no hosted HTTPS server), so
+left out for now: `clipboardWrite` (for share links, not built), an HTTPS server address in
+`host_permissions`, and a configurable API address (SRS 5.5.2.2).
+
+Image origins are required host permissions, not optional ones as SRS 5.3.1.41 describes. Chrome
+asks for them once, when the extension is installed, so there's no prompt during scans. Without
+them, Chrome blocks downloads from image servers that don't allow other sites to read their
+files (no `Access-Control-Allow-Origin` header), such as the ones NPR and Oakland Voices use, and
+those images were listed as unable to assess. RealEye uses this access only to download images
+for a scan.
 
 ## 2. Pin Hugging Face model and dataset revisions
 
