@@ -58,13 +58,7 @@
 
 ## Not done yet
 
-- SynthID is always `unavailable` (no detector is available to outside apps). C2PA is done: trusted credentials that say an image was made by AI trigger a warning.
 - No 403 check on the request `Origin`.
 - Share links (Stage 5). Hosting the server (Stage 7): it runs on the user's own computer for now.
 - Open items from the SRS/SDD review are listed in `docs/ARCHITECTURE_TODO.md`.
 
-## Note
-
-An unrelated Chrome Web Store extension named **"RealEyesAI"** exists. It is not ours — worth knowing because of the similar name, and possibly worth citing as related work.
-
-*Prepared with help from Claude (Anthropic's AI assistant).*
