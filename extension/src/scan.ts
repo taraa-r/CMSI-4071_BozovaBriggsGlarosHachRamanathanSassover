@@ -15,7 +15,9 @@ import type { SkippedDisplayItem } from "./resultList";
 
 /** Most items the server accepts in one request (docs/api-contract.md). */
 export const MAX_ITEMS_PER_REQUEST = 10;
-export const MAX_IMAGES_PER_SCAN = 10;
+export const MAX_IMAGES_PER_SCAN = 15;
+/** Most text and image items one scan sends for analysis. Skipped items don't count. */
+export const MAX_ITEMS_PER_SCAN = 100;
 export type ScanChoice = "text" | "text_and_images";
 export class ScanPageError extends Error {}
 
@@ -45,6 +47,10 @@ export interface ScanOutcome {
   pageOrder: string[];
   images: Map<string, ImagePreview>;
   textError?: string;
+  // Text blocks left out because the scan reached MAX_ITEMS_PER_SCAN
+  uncheckedCount?: number;
+  // True when the page had more than MAX_IMAGES_PER_SCAN images to check; only the first ones were
+  imageLimitReached?: boolean;
 }
 
 /**
@@ -171,6 +177,7 @@ export async function scanPage(
   signal.throwIfAborted();
 
   let images: ImageCandidate[] = [];
+  let imageLimitReached = false;
   if (choice === "text_and_images") {
     try {
       const [injection] = await chrome.scripting.executeScript({
@@ -178,9 +185,12 @@ export async function scanPage(
           ? { tabId: tab.id, documentIds: [extracted.documentId] }
           : { tabId: tab.id },
         func: discoverImages,
-        args: [mode, MAX_IMAGES_PER_SCAN] as [ScanMode, number],
+        // Ask for one more than the limit, to tell whether any images are left out.
+        args: [mode, MAX_IMAGES_PER_SCAN + 1] as [ScanMode, number],
       });
-      images = injection.result ?? [];
+      const found = injection.result ?? [];
+      imageLimitReached = found.length > MAX_IMAGES_PER_SCAN;
+      images = found.slice(0, MAX_IMAGES_PER_SCAN);
     } catch {
       throw new ScanPageError("RealEye couldn’t read images on this page. You can try a text scan.");
     }
@@ -189,6 +199,7 @@ export async function scanPage(
   signal.throwIfAborted();
   if (blocks.length === 0 && images.length === 0) throw new ScanPageError(noContentMessage(mode, choice));
   const outcome = await analyzeContent(blocks, images, tab.url, signal);
+  if (imageLimitReached) outcome.imageLimitReached = true;
   outcome.pageOrder = await readPageOrder(tab.id, extracted.documentId);
   return outcome;
 }
@@ -230,6 +241,8 @@ async function analyzeContent(
   const scan = { scan_id: crypto.randomUUID(), page_url: pageUrl, scan_time: new Date().toISOString() };
   const send = (items: AnalyzeItem[], requestSignal = signal) => analyze({ ...scan, items }, requestSignal);
   const textItems: AnalyzeItem[] = [];
+  // Images keep their own limit; text gets the rest of the scan's items, in page order.
+  const textCap = Math.max(0, MAX_ITEMS_PER_SCAN - images.length);
 
   for (const block of blocks) {
     const itemId = crypto.randomUUID();
@@ -241,6 +254,8 @@ async function analyzeContent(
         text: block.text,
         explanation: block.skipExplanation ?? "Unable to analyze",
       });
+    } else if (textItems.length >= textCap) {
+      outcome.uncheckedCount = (outcome.uncheckedCount ?? 0) + 1;
     } else {
       outcome.domMarkers.set(itemId, block.id);
       textItems.push({ item_id: itemId, type: "text", text: block.text });

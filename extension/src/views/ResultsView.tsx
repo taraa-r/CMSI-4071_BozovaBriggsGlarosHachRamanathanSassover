@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { ItemResult } from "../api";
 import type { DoneStatus } from "../popupTypes";
-import type { ImagePreview } from "../scan";
+import { MAX_IMAGES_PER_SCAN, MAX_ITEMS_PER_SCAN, UNANALYZED_TEXT_EXPLANATION, type ImagePreview } from "../scan";
 import { RESULT_PAGE_SIZE, type SkippedDisplayItem } from "../resultList";
 import type { paginateRealEyeItems, sortRealEyeItems } from "../resultList";
 import {
@@ -69,6 +69,20 @@ export default function ResultsView({
       <SummaryCard status={status} headingRef={headingRef} />
 
       {status.textError && <ResultsNotice title="Text scan incomplete" message={status.textError} />}
+      {!!status.uncheckedCount && (
+        <ResultsNotice
+          title="Scan limit reached"
+          message={`RealEye checks up to ${MAX_ITEMS_PER_SCAN} items per scan, so ${status.uncheckedCount} more ${
+            status.uncheckedCount === 1 ? "paragraph was" : "paragraphs were"
+          } not checked. Select a smaller part of the page to check the rest.`}
+        />
+      )}
+      {status.imageLimitReached && (
+        <ResultsNotice
+          title="Image limit reached"
+          message={`RealEye checks up to ${MAX_IMAGES_PER_SCAN} images per scan, so only the first ${MAX_IMAGES_PER_SCAN} images were checked. Select a smaller part of the page to check the rest.`}
+        />
+      )}
       {imageModelUnavailable(status.results) && (
         <ResultsNotice title="Image scan incomplete" message={IMAGE_MODEL_UNAVAILABLE_MESSAGE} />
       )}
@@ -274,6 +288,11 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
   // The caption under the bar: the signals behind a warning, or, on a card with no warning (such as
   // "No AI signs found"), the model whose estimate fills the bar.
   const evidence = warningEvidence || (estimate != null ? EVIDENCE_LABELS.classifier : undefined);
+  // Text that isn't English gets a short tag, like the Skipped cards' "Too short to analyze". The
+  // reason comes from the server, or from the popup when the server rejected a whole batch.
+  const notEnglish =
+    !imageResult &&
+    (result?.classifier.reason === "language" || result?.explanation === UNANALYZED_TEXT_EXPLANATION);
 
   return (
     <li className="result-card">
@@ -304,8 +323,14 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
         </div>
       )}
       {evidence && <p className="result-explanation result-evidence">{evidence}</p>}
-      {(imageResult || state === "unable_to_analyze") && (
-        <p className="result-explanation">{cardExplanation(result?.explanation || explanation || "", imageResult)}</p>
+      {notEnglish ? (
+        <div className="meta">
+          <span className="tag neutral">Not in English</span>
+        </div>
+      ) : (
+        (imageResult || state === "unable_to_analyze") && (
+          <p className="result-explanation">{cardExplanation(result?.explanation || explanation || "", imageResult)}</p>
+        )
       )}
     </li>
   );
@@ -332,7 +357,7 @@ function ResultPagination({ totalCount, paginatedResults, resultPage, setResultP
     <nav className="pagination" aria-label="Result pages">
       <button
         type="button"
-        className="pagination-button"
+        className="secondary-button pagination-button"
         disabled={resultPage === 0}
         onClick={() => setResultPage((page) => Math.max(0, page - 1))}
       >
@@ -343,7 +368,7 @@ function ResultPagination({ totalCount, paginatedResults, resultPage, setResultP
       </span>
       <button
         type="button"
-        className="pagination-button"
+        className="secondary-button pagination-button"
         disabled={resultPage >= paginatedResults.totalPages - 1}
         onClick={() => setResultPage((page) => Math.min(paginatedResults.totalPages - 1, page + 1))}
       >

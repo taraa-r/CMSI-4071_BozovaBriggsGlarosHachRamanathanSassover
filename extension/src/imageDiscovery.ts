@@ -34,21 +34,34 @@ export function discoverImages(mode: ScanMode, limit: number): ImageCandidate[] 
     if (image.closest("header")?.closest("article, main, [role=main]") === null) continue;
     // Allow meaningful photos while leaving out small interface graphics and stretched tracking pixels.
     const rect = image.getBoundingClientRect();
-    if (
-      Math.min(rect.width, rect.height) < 32 ||
-      rect.bottom <= 0 ||
-      rect.right <= 0 ||
-      rect.top >= window.innerHeight ||
-      rect.left >= window.innerWidth
-    ) continue;
+    if (Math.min(rect.width, rect.height) < 32) continue;
+    // Screen Scan checks only what's on screen; Selected Content checks every selected image,
+    // including ones scrolled out of view.
+    const offScreen =
+      rect.bottom <= 0 || rect.right <= 0 || rect.top >= window.innerHeight || rect.left >= window.innerWidth;
+    if (mode !== "selected" && offScreen) continue;
     if (Math.min(image.naturalWidth, image.naturalHeight) === 1) continue;
     if (!image.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
 
     // currentSrc is the resource Chrome actually selected from picture/srcset. A plain lazy img
     // can still have only src when the browser hasn't started its download.
-    const source =
+    let source =
       image.currentSrc ||
       (!image.srcset && !image.closest("picture") && image.getAttribute("src") ? image.src : "");
+    // A lazy-loaded image out of view has no currentSrc yet, because Chrome hasn't downloaded it.
+    // Use the largest image its srcset lists, or else its src; a placeholder such as a data: URL
+    // isn't the real image, so only web addresses count.
+    if (!source) {
+      let best = { url: "", size: 0 };
+      for (const candidate of image.srcset.split(/,\s+/)) {
+        const [address, descriptor = "1x"] = candidate.trim().split(/\s+/);
+        const size = Number.parseFloat(descriptor) || 0;
+        if (address && size > best.size) best = { url: address, size };
+      }
+      const fallback = best.url || image.getAttribute("src") || "";
+      const resolved = fallback && URL.canParse(fallback, document.baseURI) ? new URL(fallback, document.baseURI).href : "";
+      source = /^https?:/i.test(resolved) ? resolved : "";
+    }
     if (!source) continue;
     const url = /^https?:/i.test(source) && URL.canParse(source) ? new URL(source) : null;
     if (url) url.hash = "";

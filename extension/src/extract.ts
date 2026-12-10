@@ -37,27 +37,36 @@ export function getMarkedElementOrder(): string[] {
 }
 
 /**
- * Selected Content scan: return the text the user has selected as one block.
+ * Selected Content scan: split the selected text into blocks the way Screen Scan does, one per
+ * paragraph, list item, quote or caption the selection touches, using only the selected part of
+ * each. A selection that touches none of those (such as text in a plain div) is one block.
  *
- * Side effect: marks the element around the selection with data-realeye-element-id, so its
- * result can be outlined later.
+ * Side effect: marks each block's element with data-realeye-element-id, so its result can be
+ * outlined later.
  *
- * @returns One block, or none if nothing is selected or the selection is in navigation, a
- *   header, a footer, a form or a button. The block is marked skipped if it is under 200 or
- *   over 5,000 characters (it is not sent to the server).
+ * @returns The blocks, in page order, or none if nothing is selected. Selections in navigation,
+ *   a header, a footer, a form or a button are left out. A block is marked skipped if it is under
+ *   200 or over 5,000 characters (it is not sent to the server).
  */
 export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   // Text length limits, in characters (SRS 5.5.3).
   const MIN_CHARS = 200;
   const MAX_CHARS = 5000;
-  // Elements that can hold the selection; the closest one is marked.
+  // Elements that become text blocks, as in Screen Scan.
+  const BLOCK_SELECTOR = "p, li, blockquote, figcaption";
+  // Elements that can hold a selection that touches no block; the closest one is marked.
   const CONTAINER_SELECTOR = "p, li, blockquote, figcaption, article, main, section, div";
   // Selections inside these are page furniture, not content.
   const EXCLUDED_SELECTOR = "nav, header, footer, aside, form, button";
+  // Range.compareBoundaryPoints modes.
+  const START_TO_START = 0;
+  const END_TO_END = 2;
   // Marker ids are "realeye-" plus 8 random letters and digits.
   const ALPHANUMERIC_RADIX = 36;
   const RANDOM_PREFIX_CHARS = 2; // the "0." in front of Math.random() digits
   const MARKER_RANDOM_CHARS = 8;
+
+  // Helpers. Defined inside this function because it is injected into the page (see top of file).
 
   /**
    * Collapse whitespace and non-breaking spaces into single spaces, and trim.
@@ -66,13 +75,78 @@ export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
    */
   const normalizeText = (value: string): string => value.replace(/\s+/g, " ").replace(/ /g, " ").trim();
 
+  /**
+   * The part of an element's text that a selection range covers.
+   * @param range The selection range.
+   * @param element The element.
+   * @returns The covered text.
+   */
+  const selectedPart = (range: Range, element: Element): string => {
+    const part = document.createRange();
+    part.selectNodeContents(element);
+    // Start where the selection starts, if that is inside the element.
+    if (range.compareBoundaryPoints(START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+    // End where the selection ends, if that is inside the element.
+    if (range.compareBoundaryPoints(END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+    return part.toString();
+  };
+
+  /**
+   * Mark an element and make its block, marked skipped if the text is too short or too long.
+   * @param element The element.
+   * @param text Its normalized selected text.
+   * @returns The block.
+   */
+  const makeBlock = (element: Element, text: string): ExtractedTextBlock => {
+    const id = `realeye-${Math.random()
+      .toString(ALPHANUMERIC_RADIX)
+      .slice(RANDOM_PREFIX_CHARS, RANDOM_PREFIX_CHARS + MARKER_RANDOM_CHARS)}`;
+    element.setAttribute("data-realeye-element-id", id);
+
+    const block: ExtractedTextBlock = {
+      id,
+      text,
+      selector: element.id ? `#${CSS.escape ? CSS.escape(element.id) : element.id}` : element.tagName.toLowerCase(),
+    };
+
+    // Text outside the length limits is shown as skipped instead of being sent.
+    if (text.length < MIN_CHARS) {
+      block.skipped = true;
+      block.skipReason = "too_short";
+      block.skipExplanation = "Too short to analyze";
+    } else if (text.length > MAX_CHARS) {
+      block.skipped = true;
+      block.skipReason = "too_long";
+      block.skipExplanation = "Too long to analyze";
+    }
+
+    return block;
+  };
+
   const selection = window.getSelection ? window.getSelection() : null;
   const text = normalizeText(selection?.toString() ?? "");
-  if (!text) return [];
+  if (!selection || !text) return [];
 
+  const ranges: Range[] = [];
+  for (let index = 0; index < (selection.rangeCount ?? 0); index += 1) ranges.push(selection.getRangeAt(index));
+
+  // One block per paragraph, list item, quote or caption the selection touches, in page order.
+  // An element inside an earlier block is part of it, so it isn't counted twice.
+  const blocks: ExtractedTextBlock[] = [];
+  const blockElements: Element[] = [];
+  for (const element of ranges.length > 0 ? Array.from(document.querySelectorAll(BLOCK_SELECTOR)) : []) {
+    if (element.closest(EXCLUDED_SELECTOR) || blockElements.some((block) => block.contains(element))) continue;
+    const touching = ranges.filter((range) => range.intersectsNode(element));
+    const blockText = normalizeText(touching.map((range) => selectedPart(range, element)).join(" "));
+    if (!blockText) continue;
+    blockElements.push(element);
+    blocks.push(makeBlock(element, blockText));
+  }
+  if (blocks.length > 0) return blocks;
+
+  // The selection touches no block: it is one block, marked on the element where it starts.
   let target: Element | null = null;
-  const anchorNode = selection?.anchorNode ?? null;
-  // Start from the element where the selection begins and find its content container.
+  const anchorNode = selection.anchorNode ?? null;
   if (anchorNode) {
     const anchorElement = anchorNode instanceof HTMLElement ? anchorNode : anchorNode.parentElement;
     target = anchorElement?.closest(CONTAINER_SELECTOR) ?? anchorElement;
@@ -81,29 +155,7 @@ export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   if (!target) target = document.body;
   if (!target || (target as HTMLElement).matches?.(EXCLUDED_SELECTOR)) return [];
 
-  const id = `realeye-${Math.random()
-    .toString(ALPHANUMERIC_RADIX)
-    .slice(RANDOM_PREFIX_CHARS, RANDOM_PREFIX_CHARS + MARKER_RANDOM_CHARS)}`;
-  target.setAttribute("data-realeye-element-id", id);
-
-  const block: ExtractedTextBlock = {
-    id,
-    text,
-    selector: target.id ? `#${CSS.escape ? CSS.escape(target.id) : target.id}` : target.tagName.toLowerCase(),
-  };
-
-  // Text outside the length limits is shown as skipped instead of being sent.
-  if (text.length < MIN_CHARS) {
-    block.skipped = true;
-    block.skipReason = "too_short";
-    block.skipExplanation = "Too short to analyze";
-  } else if (text.length > MAX_CHARS) {
-    block.skipped = true;
-    block.skipReason = "too_long";
-    block.skipExplanation = "Too long to analyze";
-  }
-
-  return [block];
+  return [makeBlock(target, text)];
 }
 
 /** Replace inline warnings for the current results page, or clear them with an empty list. */

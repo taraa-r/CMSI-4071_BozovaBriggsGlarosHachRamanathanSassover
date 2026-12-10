@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { ApiError, type AnalyzeRequest, type ItemResult } from "./api.ts";
 import type { ImageCandidate } from "./imageDiscovery.ts";
-import { MAX_IMAGES_PER_SCAN, scanPage, UNANALYZED_TEXT_EXPLANATION } from "./scan.ts";
+import { MAX_IMAGES_PER_SCAN, MAX_ITEMS_PER_SCAN, scanPage, UNANALYZED_TEXT_EXPLANATION } from "./scan.ts";
 
 const tab = { id: 1, url: "https://page.test/" };
 const candidate = (name: string): ImageCandidate => ({ id: name, alt: name, url: new URL(name, tab.url).href });
@@ -86,7 +86,7 @@ test("image opt-in scans selected content, sends unchanged files and maps mixed 
 
   const outcome = await scanPage(tab, "selected", "text_and_images", new AbortController().signal);
   assert.deepEqual(injected.map(({ func, args }) => [func.name, args]), [
-    ["extractSelectedTextBlocks", undefined], ["discoverImages", ["selected", MAX_IMAGES_PER_SCAN]],
+    ["extractSelectedTextBlocks", undefined], ["discoverImages", ["selected", MAX_IMAGES_PER_SCAN + 1]],
     ["getMarkedElementOrder", undefined],
   ]);
   assert.deepEqual(injected[1].target, { tabId: tab.id, documentIds: ["page-document"] });
@@ -262,3 +262,52 @@ for (const [label, blocks] of [["with text", [text]], ["with only images", []]] 
     );
   });
 }
+
+test("a scan sends at most 100 text and image items, leaving later text out", async (context) => {
+  const blocks = Array.from({ length: 105 }, (_, index) => ({ ...text, id: `paragraph-${index}` }));
+  const shortBlock = { id: "short", text: "Too short.", selector: "p", skipped: true, skipExplanation: "Too short to analyze" };
+  const sentText: string[] = [];
+  setup(
+    context,
+    [candidate("photo.jpg")],
+    async (url, init) => {
+      if (!String(url).endsWith("/analyze")) return new Response(jpeg);
+      const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
+      sentText.push(...request.items.filter((item) => item.type === "text").map((item) => item.item_id));
+      return success(request);
+    },
+    [...blocks, shortBlock],
+  );
+  const outcome = await scanPage(tab, "screen", "text_and_images", new AbortController().signal);
+  // One image leaves room for 99 paragraphs; the other 6 aren't sent.
+  assert.equal(sentText.length, MAX_ITEMS_PER_SCAN - 1);
+  assert.equal(outcome.uncheckedCount, 6);
+  assert.equal(outcome.results.length, MAX_ITEMS_PER_SCAN);
+  // Skipped text doesn't count toward the limit and is still listed.
+  assert.ok(outcome.skipped.some((item) => item.domMarkerId === "short"));
+});
+
+test("a scan checks the first 15 images and reports when the page had more", async (context) => {
+  const uploads: string[] = [];
+  // Each download differs by one trailing byte, so none is skipped as a duplicate image.
+  let downloads = 0;
+  const makeResponse = async (url: string | URL | Request, init?: RequestInit) => {
+    if (!String(url).endsWith("/analyze")) return new Response(new Uint8Array([...jpeg, downloads++ % 256]));
+    const request = JSON.parse(String(init?.body)) as AnalyzeRequest;
+    uploads.push(...request.items.filter((item) => item.type === "image").map((item) => item.item_id));
+    return success(request);
+  };
+  // Discovery is asked for one more than the limit; here it finds that many.
+  const many = Array.from({ length: MAX_IMAGES_PER_SCAN + 1 }, (_, index) => candidate(`photo-${index}.jpg`));
+  setup(context, many, makeResponse);
+  const outcome = await scanPage(tab, "selected", "text_and_images", new AbortController().signal);
+  assert.equal(uploads.length, MAX_IMAGES_PER_SCAN);
+  assert.equal(outcome.imageLimitReached, true);
+
+  // Exactly 15 images: all checked, no notice.
+  uploads.length = 0;
+  setup(context, many.slice(0, MAX_IMAGES_PER_SCAN), makeResponse);
+  const exact = await scanPage(tab, "selected", "text_and_images", new AbortController().signal);
+  assert.equal(uploads.length, MAX_IMAGES_PER_SCAN);
+  assert.equal(exact.imageLimitReached, undefined);
+});

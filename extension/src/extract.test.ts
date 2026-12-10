@@ -213,6 +213,7 @@ class FakeElement {
 
 class FakeDocument {
   body: FakeElement;
+  baseURI = "https://site.test/article";
 
   constructor(body: FakeElement) {
     this.body = body;
@@ -547,6 +548,47 @@ test("extractSelectedTextBlocks returns only the active selected text", () => {
   assert.equal(blocks[0].skipReason, "too_short");
 });
 
+test("extractSelectedTextBlocks splits a selection into paragraphs like Screen Scan", () => {
+  const long = (word: string) => `${word} `.repeat(45).trim();
+  const body = new FakeElement("body");
+  const article = body.appendChild(new FakeElement("article"));
+  const first = article.appendChild(new FakeElement("p", null, long("alpha")));
+  const nav = article.appendChild(new FakeElement("nav"));
+  nav.appendChild(new FakeElement("p", null, long("menu")));
+  const item = article.appendChild(new FakeElement("ul")).appendChild(new FakeElement("li"));
+  item.appendChild(new FakeElement("p", null, long("beta")));
+  const short = article.appendChild(new FakeElement("p", null, "A short paragraph."));
+  setGlobalDom(body);
+
+  // The selection covers the whole article. A range part's text is its element's text.
+  Object.assign(globalThis.document, {
+    createRange: () => {
+      let element: FakeElement | null = null;
+      return {
+        selectNodeContents: (node: FakeElement) => (element = node),
+        setStart: () => {},
+        setEnd: () => {},
+        toString: () => element?.textContent ?? "",
+      };
+    },
+  });
+  Object.assign(globalThis.window, {
+    getSelection: () => ({
+      toString: () => article.textContent,
+      rangeCount: 1,
+      getRangeAt: () => ({ intersectsNode: () => true, compareBoundaryPoints: () => 0 }),
+    }),
+  });
+
+  const blocks = extractSelectedTextBlocks();
+  const marked = (element: FakeElement) => element.getAttribute("data-realeye-element-id");
+  // Navigation is left out, and the paragraph inside the list item is counted once, as the item.
+  assert.deepEqual(blocks.map((block) => block.id), [marked(first), marked(item), marked(short)]);
+  assert.equal(blocks[0].text, long("alpha"));
+  assert.equal(blocks[0].skipped, undefined);
+  assert.equal(blocks[2].skipReason, "too_short");
+});
+
 function pageImage(parent: FakeElement, path: string) {
   const image = parent.appendChild(new FakeElement("img"));
   image.src = new URL(path, "https://site.test").href;
@@ -625,4 +667,36 @@ test("Selected Content discovers only images intersecting a nonempty selection",
   assert.equal(unrelated.getAttribute("data-realeye-element-id"), null);
   Object.assign(window, { getSelection: () => ({ isCollapsed: true, rangeCount: 1 }) });
   assert.deepEqual(discoverImages("selected", 10), []);
+});
+
+test("Selected Content keeps selected images that are off screen, including lazy ones not loaded yet", () => {
+  const body = new FakeElement("body");
+  const article = body.appendChild(new FakeElement("article"));
+  const below = (path: string) => {
+    const image = pageImage(article, path);
+    image.rect.top = 2000;
+    image.rect.bottom = 2300;
+    return image;
+  };
+  // Loaded already, so Chrome reports the file it picked.
+  const loaded = below("/loaded.jpg");
+  loaded.currentSrc = "https://cdn.test/loaded.jpg";
+  // Lazy and not loaded: no currentSrc, so the largest srcset image is used.
+  const lazy = below("/lazy-small.jpg");
+  lazy.srcset = "/lazy-small.jpg 320w, /lazy-large.jpg 1280w, /lazy-medium.jpg 640w";
+  // Lazy with a placeholder and no web address: left out.
+  const placeholder = below("data:image/gif;base64,R0lGOD");
+  placeholder.src = "data:image/gif;base64,R0lGOD";
+  placeholder.srcset = "data:image/gif;base64,R0lGOD 1x";
+  setGlobalDom(body);
+  Object.assign(window, {
+    getSelection: () => ({ isCollapsed: false, rangeCount: 1, getRangeAt: () => ({ intersectsNode: () => true }) }),
+  });
+
+  assert.deepEqual(discoverImages("selected", 10).map(({ url }) => url), [
+    "https://cdn.test/loaded.jpg",
+    "https://site.test/lazy-large.jpg",
+  ]);
+  // Screen Scan still leaves out everything off screen.
+  assert.deepEqual(discoverImages("screen", 10), []);
 });

@@ -550,26 +550,36 @@ export const popupStyles = `
     color: #58708a;
   }
 
+  /* Equal side columns, so "Showing x–y of n" sits in the middle of the row even though
+     Previous is wider than Next. A side column never gets narrower than its button; in a narrow
+     popup the label wraps instead of overlapping. */
   .pagination {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
     gap: 8px;
     margin-top: 10px;
   }
 
-  .pagination-button {
-    border: 1px solid rgba(18, 38, 63, 0.12);
-    border-radius: 10px;
-    background: #ffffff;
-    color: #17304c;
-    padding: 8px 10px;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
+  .pagination > :first-child {
+    justify-self: start;
   }
 
-  .pagination-button:disabled {
+  .pagination > :last-child {
+    justify-self: end;
+  }
+
+  /* Previous / Next look like the other secondary buttons (.secondary-button), a little smaller,
+     with corners scaled down to keep the Scan buttons' shape (18px on 47px). On the first or last
+     page the unavailable one fades out instead. */
+  .secondary-button.pagination-button {
+    min-height: 42px;
+    padding: 10px 16px;
+    font-size: 14px;
+    border-radius: 15px;
+  }
+
+  .secondary-button.pagination-button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
