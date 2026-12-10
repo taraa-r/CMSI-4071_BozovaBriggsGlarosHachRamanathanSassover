@@ -54,6 +54,7 @@ HESSIAN_RIDGE = 1e-9  # keeps the 2x2 system solvable
 PROBABILITY_FLOOR = 1e-12  # keeps log() finite in the loss
 
 DEFAULT_BINS = 10  # estimate groups of 10 percentage points
+BIN_WIDTH_PERCENT = 100 // DEFAULT_BINS  # width of one group, for the printed table
 PLATT_SLOPE_LIMIT = 20  # a outside (0, 20) suggests bad scores
 COMPARISON_TARGETS = (0.10, 0.08, 0.05)
 CHART_COLORS = ["#d1495b", "#edae49", "#2e86ab"]
@@ -305,8 +306,10 @@ def print_bins_table(columns, labels):
             f"{table[index][0]:>6.0%} ({table[index][1]:>4})" if index in table else "-"
             for table in tables
         ]
-        low = index * 10
-        print(f"  {low:>3}-{low + 10:<3}%  " + "".join(f"{cell:>28}" for cell in cells))
+        low = index * BIN_WIDTH_PERCENT
+        print(
+            f"  {low:>3}-{low + BIN_WIDTH_PERCENT:<3}%  " + "".join(f"{cell:>28}" for cell in cells)
+        )
 
 
 def save_chart(path, curves, title):

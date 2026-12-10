@@ -84,7 +84,18 @@ def make_client(monkeypatch):
     """Return a function that builds a test client with the given stand-in models (or None)."""
 
     def build(classifier=DEFAULT_CLASSIFIER, image_classifier=DEFAULT_IMAGE_CLASSIFIER):
-        # Never download models in tests.
+        """Build a test client whose server loads the given models instead of real ones.
+
+        Side effect: patches model loading in app.main for the rest of the test, so models are
+        never downloaded.
+
+        Args:
+            classifier: The stand-in text model, or None for "not loaded".
+            image_classifier: The stand-in image model, or None for "not loaded".
+
+        Returns:
+            A TestClient for the app; use it in a with block so the models load.
+        """
         monkeypatch.setattr(main, "resolve_model_dir", lambda local_dir, *_: local_dir)
         monkeypatch.setattr(main.TextClassifier, "try_load", staticmethod(lambda _dir: classifier))
         monkeypatch.setattr(
@@ -97,6 +108,7 @@ def make_client(monkeypatch):
 
 @pytest.fixture
 def client(make_client):
+    """A test client with the default stand-in text and image models."""
     with make_client() as test_client:
         yield test_client
 

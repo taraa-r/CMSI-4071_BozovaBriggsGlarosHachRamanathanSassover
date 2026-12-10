@@ -32,6 +32,26 @@ import { ErrorCard, ScanningCard } from "./views/ScanStatusCards";
 import TutorialView from "./views/TutorialView";
 
 /**
+ * Remove RealEye's outlines and labels from a tab, if it can still be reached.
+ *
+ * Side effect: changes the page in the tab. Errors (the tab closed or navigated) are ignored.
+ *
+ * @param tabId The tab to clear, or null for none.
+ */
+async function clearPageHighlights(tabId: number | null) {
+  if (tabId == null) return;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: applyRealEyeHighlights,
+      args: [[]],
+    });
+  } catch {
+    // The tab may have closed or navigated.
+  }
+}
+
+/**
  * The popup's root component.
  *
  * @returns The whole popup.
@@ -50,6 +70,7 @@ export default function Popup() {
   // The heading of the view on screen. It gets keyboard focus whenever the view changes.
   const viewHeadingRef = useRef<HTMLHeadingElement>(null);
 
+  // Closing the popup cancels a running scan.
   useEffect(() => {
     const cancelScan = () => activeScanRef.current?.abort();
     window.addEventListener("pagehide", cancelScan);
@@ -78,19 +99,7 @@ export default function Popup() {
     }
   });
 
-  async function clearPageHighlights(tabId: number | null) {
-    if (tabId == null) return;
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId },
-        func: applyRealEyeHighlights,
-        args: [[]],
-      });
-    } catch {
-      // The tab may have closed or navigated.
-    }
-  }
-
+  /** Cancel any scan, clear the page's highlights and go back to the scan mode picker. */
   function returnHome() {
     activeScanRef.current?.abort();
     setResultPage(0);
@@ -98,6 +107,14 @@ export default function Popup() {
     setStatus({ kind: "idle" });
   }
 
+  /**
+   * Scan the active tab and show the results, or an error card if the scan fails. A new scan
+   * cancels the one before it.
+   *
+   * Side effects: clears highlights from the last scanned tab and remembers this one.
+   *
+   * @param choice Whether to check text only, or text and images.
+   */
   async function startScan(choice: ScanChoice) {
     activeScanRef.current?.abort();
     const controller = new AbortController();
@@ -149,6 +166,10 @@ export default function Popup() {
     setTutorialOpen(true);
   }
 
+  /**
+   * The user agreed on the consent screen: save that the first-scan notice was seen (undone if
+   * saving fails), then start the scan they chose.
+   */
   function continueUploadConsent() {
     if (!pendingChoice || !onboarding) return;
     const choice = pendingChoice;
@@ -162,6 +183,12 @@ export default function Popup() {
     void startScan(choice);
   }
 
+  /**
+   * Start a scan, first showing the consent screen when this scan needs it (the first scan, or
+   * any scan with images).
+   *
+   * @param choice Whether to check text only, or text and images.
+   */
   function requestScan(choice: ScanChoice) {
     if (!onboarding) return;
     if (requiresScanConsent(onboarding, choice)) {

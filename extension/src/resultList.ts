@@ -34,6 +34,7 @@ export function getPagePositions(
     ...domMarkers,
     ...skipped.map((item): [string, string] => [item.item_id, item.domMarkerId]),
   ];
+  // Give each item the page position of its marker, if the page still has it.
   for (const [itemId, markerId] of markers) {
     const position = markerPositions.get(markerId);
     if (position !== undefined) positions.set(itemId, position);

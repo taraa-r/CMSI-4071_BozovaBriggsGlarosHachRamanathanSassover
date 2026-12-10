@@ -142,6 +142,7 @@ class ImageClassifier:
             One prediction per image, in the same order.
         """
         predictions = []
+        # Score the images batch_size at a time, to limit memory use.
         for start in range(0, len(images), batch_size):
             predictions.extend(self._predict_batch(images[start : start + batch_size]))
         return predictions
@@ -167,6 +168,7 @@ class ImageClassifier:
             logits = self.head((features - self.mean) / self.std).squeeze(1).tolist()
 
         predictions = []
+        # Calibrate each logit into an estimate (Platt scaling) and compare it with the cutoff.
         for logit in logits:
             estimate = 1 / (1 + math.exp(-(self.platt_slope * logit + self.platt_intercept)))
             predictions.append(

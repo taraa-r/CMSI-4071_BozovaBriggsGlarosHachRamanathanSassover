@@ -49,7 +49,12 @@ export default function ScanModePicker({ scanMode, onSelectMode, onStartScan, di
         <button type="button" className="action-button" disabled={disabled} onClick={() => onStartScan("text")}>
           Scan text
         </button>
-        <button type="button" className="secondary-button" disabled={disabled} onClick={() => onStartScan("text_and_images")}>
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={disabled}
+          onClick={() => onStartScan("text_and_images")}
+        >
           Scan with images
         </button>
       </div>

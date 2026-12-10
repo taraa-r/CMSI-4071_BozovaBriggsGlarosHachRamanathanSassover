@@ -1,3 +1,5 @@
+// How each kind of result looks (label, icon, colors) and the text helpers the result cards use.
+
 import type { ItemResult } from "./api.ts";
 
 // The backend decides which items trigger a warning. This provisional red tier applies only to
@@ -45,6 +47,13 @@ export const RESULT_STATUS = {
 
 export type ResultStatus = keyof typeof RESULT_STATUS;
 
+/**
+ * Decide which status a result's card shows. The server's state is used as is, except that a
+ * text warning whose model estimate is at least STRONG_TEXT_THRESHOLD is shown as "strong" (red).
+ *
+ * @param result The result, or the parts of it needed here.
+ * @returns "strong", "possible", "inconclusive" or "unable_to_analyze".
+ */
 export function getResultStatus(
   result: Pick<ItemResult, "overall_state"> & Partial<Pick<ItemResult, "type" | "classifier">>,
 ): ResultStatus {

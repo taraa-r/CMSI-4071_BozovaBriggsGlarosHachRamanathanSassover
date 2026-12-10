@@ -7,7 +7,7 @@
     "dev": "vite build --watch",
     "test": "node --test --experimental-strip-types src/*.test.ts",
     "test:types": "tsc -p tsconfig.test.json --noEmit",
-    "build": "tsc && vite build",
+    "build": "tsc -p tsconfig.app.json && vite build",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

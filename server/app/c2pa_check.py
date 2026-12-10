@@ -154,6 +154,7 @@ def source_types(manifests: dict, active_label: str | None) -> list[str]:
         seen.add(label)
         manifest = manifests[label]
 
+        # Collect the source type of each action in the manifest's actions assertions.
         for assertion in manifest.get("assertions") or []:
             if not str(assertion.get("label", "")).startswith("c2pa.actions"):
                 continue
@@ -164,6 +165,7 @@ def source_types(manifests: dict, active_label: str | None) -> list[str]:
                 if isinstance(value, str) and value:
                     found.append(source_type_code(value))
 
+        # Then read the manifests of the images this one was made from.
         queue.extend(
             ingredient.get("active_manifest") for ingredient in manifest.get("ingredients") or []
         )

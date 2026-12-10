@@ -2,6 +2,9 @@
 
 import RealEyeMark from "./RealEyeMark";
 
+// Size of the RealEye mark on the error card, in pixels.
+const ERROR_ICON_SIZE = 24;
+
 /**
  * Render the "Scanning in progress" card.
  *
@@ -38,7 +41,7 @@ export function ErrorCard({ message, onTryAgain }: ErrorCardProps) {
   return (
     <div className="error-card">
       <div className="error-title">
-        <RealEyeMark size={24} />
+        <RealEyeMark size={ERROR_ICON_SIZE} />
         <span>Scan error</span>
       </div>
       <p className="microcopy">{message}</p>

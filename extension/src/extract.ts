@@ -6,8 +6,8 @@
 //   - each function defines its own helpers and constants inside itself, and
 //   - some helpers (normalizeText, isHiddenElement, ...) are written out again in each function
 //     that needs them.
-// It is also why the exported functions are longer than other functions: their helpers are inside
-// them. Each helper is short.
+// It is also why the exported functions are longer than other functions: their helpers, constants
+// and style settings are inside them. Each helper is short.
 //
 // Screen Scan uses extractVisibleTextBlocks and Selected Content uses extractSelectedTextBlocks.
 // applyRealEyeHighlights draws and removes webpage warning outlines. getMarkedElementOrder gives
@@ -128,12 +128,13 @@ export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   if (!selection || !text) return [];
 
   const ranges: Range[] = [];
+  // Collect every range of the selection.
   for (let index = 0; index < (selection.rangeCount ?? 0); index += 1) ranges.push(selection.getRangeAt(index));
 
-  // One block per paragraph, list item, quote or caption the selection touches, in page order.
-  // An element inside an earlier block is part of it, so it isn't counted twice.
   const blocks: ExtractedTextBlock[] = [];
   const blockElements: Element[] = [];
+  // One block per paragraph, list item, quote or caption the selection touches, in page order.
+  // An element inside an earlier block is part of it, so it isn't counted twice.
   for (const element of ranges.length > 0 ? Array.from(document.querySelectorAll(BLOCK_SELECTOR)) : []) {
     if (element.closest(EXCLUDED_SELECTOR) || blockElements.some((block) => block.contains(element))) continue;
     const touching = ranges.filter((range) => range.intersectsNode(element));
@@ -158,7 +159,20 @@ export function extractSelectedTextBlocks(): ExtractedTextBlock[] {
   return [makeBlock(target, text)];
 }
 
-/** Replace inline warnings for the current results page, or clear them with an empty list. */
+/**
+ * Replace the inline warnings in the page with the ones for the current results page, or clear
+ * them all with an empty list. Each warning outlines its element and adds a floating panel with
+ * its label and Open Explanation and Dismiss buttons.
+ *
+ * Side effects: changes the page. Removes the overlays, explanation boxes and outlines from the
+ * last call (restoring the elements' own outlines), then adds new ones, with scroll and resize
+ * listeners that keep each overlay on its element. Stores those listeners' AbortController on
+ * window.realEyeHighlightListeners, so the next call can remove them. A dismissed warning is
+ * remembered on its element (data-realeye-dismissed-item) and not drawn again.
+ *
+ * @param highlights One entry per warning to draw: the marker of its element, its item id, how
+ *   it looks, and its explanation.
+ */
 export function applyRealEyeHighlights(
   highlights: Array<{
     domMarkerId: string;
@@ -254,6 +268,10 @@ export function applyRealEyeHighlights(
     Object.assign(element.style, styles);
   };
 
+  /**
+   * Put back an element's own outline, saved when its warning was drawn.
+   * @param node The element; nothing happens if RealEye didn't outline it.
+   */
   function restoreOutline(node: HTMLElement) {
     const outline = node.getAttribute("data-realeye-original-outline");
     if (outline === null) return;
@@ -263,6 +281,7 @@ export function applyRealEyeHighlights(
     node.removeAttribute("data-realeye-original-outline-offset");
   }
 
+  // Remove what the last call drew.
   document
     .querySelectorAll('[data-realeye-overlay="true"], [data-realeye-explanation="true"]')
     .forEach((node) => node.remove());
@@ -293,8 +312,10 @@ export function applyRealEyeHighlights(
   };
 
   /**
-   * Show the explanation box for a highlight in the bottom-left corner of the page.
+   * Show the explanation box for a highlight in the bottom-left corner of the page, and move
+   * keyboard focus to its Dismiss button.
    * @param highlight The highlight whose explanation to show.
+   * @param trigger The button that opened it; focus returns there when it is dismissed.
    */
   const showExplanation = (highlight: Highlight, trigger: HTMLButtonElement): void => {
     const explanation = document.createElement("div");
@@ -325,6 +346,12 @@ export function applyRealEyeHighlights(
     dismissBox.focus();
   };
 
+  /**
+   * Outline an element and add its warning overlay, which follows the element as the page
+   * scrolls or resizes until it is dismissed or the next call replaces it.
+   * @param node The element to outline.
+   * @param highlight Its warning.
+   */
   function drawHighlight(node: HTMLElement, highlight: Highlight) {
     const { color, meterColor, background, label: statusLabel, icon } = highlight.appearance;
     node.setAttribute("data-realeye-original-outline", node.style.outline || "");
@@ -378,6 +405,7 @@ export function applyRealEyeHighlights(
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
 
+    /** Place the overlay over the visible part of the element, and its panel inside or below it. */
     function positionOverlay() {
       const rect = node.getBoundingClientRect();
       const right = Math.min(rect.right, window.innerWidth);
@@ -394,9 +422,12 @@ export function applyRealEyeHighlights(
       // Inside the bottom-left corner of the visible part of the block; just below it if the
       // block is too short to hold the panel.
       const fitsInside = bottom - top >= panel.offsetHeight + PANEL_INSET * 2;
-      setStyles(panel, fitsInside
-        ? { top: "auto", bottom: `${PANEL_INSET}px` }
-        : { top: `calc(100% + ${PANEL_GAP}px)`, bottom: "auto" });
+      setStyles(
+        panel,
+        fitsInside
+          ? { top: "auto", bottom: `${PANEL_INSET}px` }
+          : { top: `calc(100% + ${PANEL_GAP}px)`, bottom: "auto" },
+      );
     }
     positionOverlay();
     window.addEventListener("scroll", positionOverlay, { capture: true, signal: positionListeners.signal });
@@ -404,6 +435,7 @@ export function applyRealEyeHighlights(
   }
 
   if (byMarker.size === 0) return;
+  // Draw each marked element's warning, unless the user dismissed it.
   document.querySelectorAll("[data-realeye-element-id]").forEach((node) => {
     if (!(node instanceof HTMLElement)) return;
     const highlight = byMarker.get(node.getAttribute("data-realeye-element-id") ?? "");

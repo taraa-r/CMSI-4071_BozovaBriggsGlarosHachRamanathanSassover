@@ -42,13 +42,15 @@ export function usePageHighlights(status: Status, orderedResults: OrderedEntry[]
 
     const payload = getPageHighlightPayload(orderedResults, status.domMarkers, resultPage);
 
-    void chrome.scripting.executeScript({
-      target: { tabId: status.tabId },
-      func: applyRealEyeHighlights,
-      args: [payload],
-    }).catch(() => {
-      // The page may no longer be available; popup results remain usable.
-    });
+    void chrome.scripting
+      .executeScript({
+        target: { tabId: status.tabId },
+        func: applyRealEyeHighlights,
+        args: [payload],
+      })
+      .catch(() => {
+        // The page may no longer be available; popup results remain usable.
+      });
   }, [resultPage, status, orderedResults]);
 }
 
@@ -61,12 +63,14 @@ export function useOnboardingSettings(onLoaded: (settings: OnboardingSettings) =
   useEffect(() => {
     // Set when the popup unmounts, so a late answer is ignored.
     let cancelled = false;
-    void readOnboardingSettings().then((settings) => {
-      if (cancelled) return;
-      onLoaded(settings);
-    }).catch(() => {
-      if (!cancelled) onLoaded({ onboardingCompleted: false, uploadNoticeAcknowledged: false });
-    });
+    void readOnboardingSettings()
+      .then((settings) => {
+        if (cancelled) return;
+        onLoaded(settings);
+      })
+      .catch(() => {
+        if (!cancelled) onLoaded({ onboardingCompleted: false, uploadNoticeAcknowledged: false });
+      });
     return () => {
       cancelled = true;
     };

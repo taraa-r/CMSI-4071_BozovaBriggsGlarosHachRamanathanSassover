@@ -35,17 +35,23 @@ def _pem(certificate: x509.Certificate) -> bytes:
     return certificate.public_bytes(serialization.Encoding.PEM)
 
 
-def make_test_signer() -> tuple[C2paSignerInfo, str]:
-    """Create a test root certificate and a signing certificate under it.
+def _validity() -> tuple[datetime.datetime, datetime.datetime]:
+    """The validity period of the test certificates: from yesterday to VALID_DAYS from now."""
+    now = datetime.datetime.now(datetime.UTC)
+    return now - datetime.timedelta(days=1), now + datetime.timedelta(days=VALID_DAYS)
+
+
+def _make_root(root_key: ec.EllipticCurvePrivateKey) -> x509.Certificate:
+    """Create a self-signed test root certificate that may sign other certificates.
+
+    Args:
+        root_key: The root's private key.
 
     Returns:
-        (signer_info, root_pem): what Builder needs to sign, and the root to put on the trust list.
+        The root certificate.
     """
-    now = datetime.datetime.now(datetime.UTC)
-    start, end = now - datetime.timedelta(days=1), now + datetime.timedelta(days=VALID_DAYS)
-
-    root_key = ec.generate_private_key(ec.SECP256R1())
-    root = (
+    start, end = _validity()
+    return (
         x509.CertificateBuilder()
         .subject_name(_name("RealEye Test Root"))
         .issuer_name(_name("RealEye Test Root"))
@@ -64,8 +70,24 @@ def make_test_signer() -> tuple[C2paSignerInfo, str]:
         .sign(root_key, hashes.SHA256())
     )
 
-    key = ec.generate_private_key(ec.SECP256R1())
-    signing = (
+
+def _make_signing_certificate(
+    key: ec.EllipticCurvePrivateKey,
+    root: x509.Certificate,
+    root_key: ec.EllipticCurvePrivateKey,
+) -> x509.Certificate:
+    """Create a test certificate for signing Content Credentials, issued by the test root.
+
+    Args:
+        key: The signing certificate's private key.
+        root: The root certificate that issues it.
+        root_key: The root's private key.
+
+    Returns:
+        The signing certificate.
+    """
+    start, end = _validity()
+    return (
         x509.CertificateBuilder()
         .subject_name(_name("RealEye Test Signer"))
         .issuer_name(root.subject)
@@ -87,6 +109,18 @@ def make_test_signer() -> tuple[C2paSignerInfo, str]:
         )
         .sign(root_key, hashes.SHA256())
     )
+
+
+def make_test_signer() -> tuple[C2paSignerInfo, str]:
+    """Create a test root certificate and a signing certificate under it.
+
+    Returns:
+        (signer_info, root_pem): what Builder needs to sign, and the root to put on the trust list.
+    """
+    root_key = ec.generate_private_key(ec.SECP256R1())
+    root = _make_root(root_key)
+    key = ec.generate_private_key(ec.SECP256R1())
+    signing = _make_signing_certificate(key, root, root_key)
 
     private_key = key.private_bytes(
         serialization.Encoding.PEM,

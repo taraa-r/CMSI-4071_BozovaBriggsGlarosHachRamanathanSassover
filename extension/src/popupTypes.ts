@@ -1,3 +1,5 @@
+// Types shared by the popup and its views: the scan modes and where the popup is in a scan.
+
 import type { ScanOutcome } from "./scan";
 
 export type ScanMode = "screen" | "selected";

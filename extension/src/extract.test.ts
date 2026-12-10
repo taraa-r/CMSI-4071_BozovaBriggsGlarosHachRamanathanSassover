@@ -35,7 +35,8 @@ class FakeElement {
 
   checkVisibility() {
     for (let node: FakeElement | null = this; node; node = node.parent) {
-      if (node.style.display === "none" || node.style.visibility === "hidden" || node.style.opacity === "0") return false;
+      if (node.style.display === "none" || node.style.visibility === "hidden" || node.style.opacity === "0")
+        return false;
     }
     return true;
   }
@@ -328,7 +329,9 @@ test("injected extraction and highlight functions remain self-contained after se
 
   const highlight = new Function(`return (${applyRealEyeHighlights.toString()})`)();
   assert.doesNotThrow(() =>
-    highlight([{ item_id: "test", domMarkerId: blocks[0].id, appearance: RESULT_STATUS.possible, explanation: "Test warning" }]),
+    highlight([
+      { item_id: "test", domMarkerId: blocks[0].id, appearance: RESULT_STATUS.possible, explanation: "Test warning" },
+    ]),
   );
 });
 
@@ -461,7 +464,12 @@ test("applyRealEyeHighlights creates only warning overlays and a real backend ex
   setGlobalDom(body);
 
   applyRealEyeHighlights([
-    { item_id: "one", domMarkerId: "marker-one", appearance: RESULT_STATUS.possible, explanation: "Backend explanation text" },
+    {
+      item_id: "one",
+      domMarkerId: "marker-one",
+      appearance: RESULT_STATUS.possible,
+      explanation: "Backend explanation text",
+    },
   ]);
 
   assert.equal(body.querySelectorAll('[data-realeye-overlay="true"]').length, 1);
@@ -518,7 +526,9 @@ test("applying highlights repeatedly does not duplicate warning overlays", () =>
   body.appendChild(paragraph);
   setGlobalDom(body);
 
-  const payload = [{ item_id: "one", domMarkerId: "marker-one", appearance: RESULT_STATUS.possible, explanation: "Repeated" }];
+  const payload = [
+    { item_id: "one", domMarkerId: "marker-one", appearance: RESULT_STATUS.possible, explanation: "Repeated" },
+  ];
   applyRealEyeHighlights(payload);
   applyRealEyeHighlights(payload);
 
@@ -583,7 +593,10 @@ test("extractSelectedTextBlocks splits a selection into paragraphs like Screen S
   const blocks = extractSelectedTextBlocks();
   const marked = (element: FakeElement) => element.getAttribute("data-realeye-element-id");
   // Navigation is left out, and the paragraph inside the list item is counted once, as the item.
-  assert.deepEqual(blocks.map((block) => block.id), [marked(first), marked(item), marked(short)]);
+  assert.deepEqual(
+    blocks.map((block) => block.id),
+    [marked(first), marked(item), marked(short)],
+  );
   assert.equal(blocks[0].text, long("alpha"));
   assert.equal(blocks[0].skipped, undefined);
   assert.equal(blocks[2].skipReason, "too_short");
@@ -625,7 +638,10 @@ test("image discovery uses responsive and plain lazy sources and filters decorat
   setGlobalDom(body);
   const injected = new Function(`return (${discoverImages.toString()})`)() as typeof discoverImages;
   const candidates = injected("screen", 10);
-  assert.deepEqual(candidates.map(({ url }) => url), ["https://cdn.test/responsive.webp", lazy.src, lead.src]);
+  assert.deepEqual(
+    candidates.map(({ url }) => url),
+    ["https://cdn.test/responsive.webp", lazy.src, lead.src],
+  );
   assert.equal(candidates[0].id, responsive.getAttribute("data-realeye-element-id"));
   assert.equal(injected("screen", 1).length, 1);
 });
@@ -645,7 +661,11 @@ test("image discovery keeps a captioned lead photo with an empty alt in an artic
 
   setGlobalDom(body);
   assert.deepEqual(discoverImages("screen", 10), [
-    { id: photo.getAttribute("data-realeye-element-id"), url: "https://cdn.test/lead.jpg", alt: "The Speaker walks to a vote." },
+    {
+      id: photo.getAttribute("data-realeye-element-id"),
+      url: "https://cdn.test/lead.jpg",
+      alt: "The Speaker walks to a vote.",
+    },
   ]);
 });
 
@@ -663,7 +683,10 @@ test("Selected Content discovers only images intersecting a nonempty selection",
     }),
   });
 
-  assert.deepEqual(discoverImages("selected", 10).map(({ url }) => url), [selected.src]);
+  assert.deepEqual(
+    discoverImages("selected", 10).map(({ url }) => url),
+    [selected.src],
+  );
   assert.equal(unrelated.getAttribute("data-realeye-element-id"), null);
   Object.assign(window, { getSelection: () => ({ isCollapsed: true, rangeCount: 1 }) });
   assert.deepEqual(discoverImages("selected", 10), []);
@@ -693,10 +716,10 @@ test("Selected Content keeps selected images that are off screen, including lazy
     getSelection: () => ({ isCollapsed: false, rangeCount: 1, getRangeAt: () => ({ intersectsNode: () => true }) }),
   });
 
-  assert.deepEqual(discoverImages("selected", 10).map(({ url }) => url), [
-    "https://cdn.test/loaded.jpg",
-    "https://site.test/lazy-large.jpg",
-  ]);
+  assert.deepEqual(
+    discoverImages("selected", 10).map(({ url }) => url),
+    ["https://cdn.test/loaded.jpg", "https://site.test/lazy-large.jpg"],
+  );
   // Screen Scan still leaves out everything off screen.
   assert.deepEqual(discoverImages("screen", 10), []);
 });

@@ -102,10 +102,12 @@ app = FastAPI(title="RealEye API", lifespan=lifespan)
 
 # Browsers may call the API only from the RealEye extension (any unpacked extension id, which is
 # 32 letters a-p) or from the API's own docs page.
+DOCS_PAGE_ORIGINS = ["http://127.0.0.1:8000", "http://localhost:8000"]
+EXTENSION_ORIGIN_PATTERN = r"chrome-extension://[a-p]{32}"
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
-    allow_origin_regex=r"chrome-extension://[a-p]{32}",
+    allow_origins=DOCS_PAGE_ORIGINS,
+    allow_origin_regex=EXTENSION_ORIGIN_PATTERN,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type"],
 )
@@ -310,6 +312,7 @@ def classify_images(images: dict[str, bytes]) -> dict:
     classifier = app.state.image_classifier
     findings, to_score = {}, []
 
+    # Check each image's size; keep the ones the model can score.
     for item_id, data in images.items():
         if shorter_side(data) < config.MIN_IMAGE_MODEL_SIDE:
             findings[item_id] = ClassifierFinding(status="unsupported", reason="size")
@@ -343,6 +346,90 @@ def classify_images(images: dict[str, bytes]) -> dict:
     return findings
 
 
+def build_results(
+    items: list[AnalyzeItem],
+    text_findings: dict,
+    checked_images: dict,
+    image_findings: dict,
+) -> tuple[list[ItemResult], int]:
+    """Combine each item's findings into its result, in request order.
+
+    Args:
+        items: The request's items.
+        text_findings: Text items' classifier findings, keyed by item_id (classify_texts).
+        checked_images: Image items' check_image results, keyed by item_id.
+        image_findings: Valid images' classifier findings, keyed by item_id (classify_images).
+
+    Returns:
+        (results, valid_image_count): one result per item, and how many images passed
+        validation.
+    """
+    results = []
+    valid_image_count = 0
+
+    # Text items use their text finding; images use their checks, unless validation rejected them.
+    for item in items:
+        if item.type == "text":
+            results.append(item_result(item, text_findings[item.item_id]))
+            continue
+
+        _, image_error, c2pa, synthid_status = checked_images[item.item_id]
+        if image_error is not None:
+            # A rejected image is not given to the model; it gets an "unable to analyze" result.
+            classifier = ClassifierFinding(status="unsupported")
+            results.append(item_result(item, classifier, image_error=image_error))
+        else:
+            results.append(
+                item_result(
+                    item,
+                    image_findings[item.item_id],
+                    c2pa=c2pa,
+                    synthid_status=synthid_status,
+                )
+            )
+            valid_image_count += 1
+
+    return results, valid_image_count
+
+
+def unanalyzable_error(items: list[AnalyzeItem], results: list[ItemResult], valid_image_count: int):
+    """Return the error response for a request in which nothing could be analyzed.
+
+    A valid image counts as analyzed even when its detectors return unavailable or
+    inconclusive. A text item counts only when classification completed.
+
+    Args:
+        items: The request's items.
+        results: Their results (build_results).
+        valid_image_count: How many images passed validation.
+
+    Returns:
+        None if at least one item was analyzed. Otherwise 503 model_unavailable when the text
+        model isn't loaded and the request has text, so the extension doesn't blame the text
+        itself, or else 400 no_analyzable_items (SRS 5.3.3.19).
+    """
+    analyzable = valid_image_count > 0 or any(
+        result.classifier.status == "completed" for result in results
+    )
+    if analyzable:
+        return None
+
+    # The text model failed to download or load at startup.
+    has_text = any(item.type == "text" for item in items)
+    if has_text and app.state.text_classifier is None:
+        return error_response(
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            "model_unavailable",
+            "The text model is not loaded on the server.",
+        )
+
+    return error_response(
+        HTTPStatus.BAD_REQUEST,
+        "no_analyzable_items",
+        "None of the submitted items could be analyzed.",
+    )
+
+
 @app.post("/analyze", response_model=AnalyzeResponse)
 def analyze(body: AnalyzeRequest, request: Request):
     """Analyze a batch of up to 10 text and image items and return one result per item.
@@ -362,7 +449,6 @@ def analyze(body: AnalyzeRequest, request: Request):
     """
     # Check the request limit before running detectors.
     rate_limit_response = check_rate_limit(request)
-
     if rate_limit_response is not None:
         return rate_limit_response
 
@@ -389,58 +475,12 @@ def analyze(body: AnalyzeRequest, request: Request):
         }
     )
 
-    results = []
-
-    # Track images that pass validation.
-    valid_image_count = 0
-
-    # Build each item's result, in request order.
-    for item in body.items:
-        if item.type == "text":
-            results.append(item_result(item, text_findings[item.item_id]))
-            continue
-
-        _, image_error, c2pa, synthid_status = checked_images[item.item_id]
-        if image_error is not None:
-            # A rejected image is not given to the model; it gets an "unable to analyze" result.
-            classifier = ClassifierFinding(status="unsupported")
-            results.append(item_result(item, classifier, image_error=image_error))
-        else:
-            results.append(
-                item_result(
-                    item,
-                    image_findings[item.item_id],
-                    c2pa=c2pa,
-                    synthid_status=synthid_status,
-                )
-            )
-            valid_image_count += 1
-
-    # A valid image can be processed even when detectors
-    # return unavailable or inconclusive.
-    #
-    # Text items count only when classification completed.
-    analyzable = valid_image_count > 0 or any(
-        result.classifier.status == "completed" for result in results
+    results, valid_image_count = build_results(
+        body.items, text_findings, checked_images, image_findings
     )
-
-    # Nothing could be analyzed because the text model isn't loaded (it failed to download or
-    # load at startup). Say so, so the extension doesn't blame the text itself.
-    has_text = any(item.type == "text" for item in body.items)
-    if not analyzable and has_text and app.state.text_classifier is None:
-        return error_response(
-            HTTPStatus.SERVICE_UNAVAILABLE,
-            "model_unavailable",
-            "The text model is not loaded on the server.",
-        )
-
-    # Nothing in the request could be analyzed (SRS 5.3.3.19).
-    if not analyzable:
-        return error_response(
-            HTTPStatus.BAD_REQUEST,
-            "no_analyzable_items",
-            "None of the submitted items could be analyzed.",
-        )
+    error = unanalyzable_error(body.items, results, valid_image_count)
+    if error is not None:
+        return error
 
     return AnalyzeResponse(
         scan_id=body.scan_id,

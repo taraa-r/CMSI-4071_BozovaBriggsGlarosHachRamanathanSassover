@@ -90,6 +90,36 @@ def test_untrusted_signer_is_unavailable(trusted_signer):
     assert finding == C2PAFinding(status="unavailable")
 
 
+def tamper(image: bytes) -> bytes:
+    """Change one byte of a signed JPEG's picture data, after it was signed.
+
+    The byte is near the end of the file, inside the compressed picture and before the end
+    marker; it is kept below 0xFF so it can't become a JPEG marker.
+    """
+    changed = bytearray(image)
+    position = len(changed) - 10
+    changed[position] = (changed[position] + 1) % 0xFF
+    return bytes(changed)
+
+
+def test_tampered_image_is_invalid(trusted_signer):
+    """A trusted credential no longer matches the picture once the picture is changed.
+
+    The credential still says AI, but it can't be trusted, so it is "invalid_credential" with no
+    source type, and it can't trigger a warning on its own.
+    """
+    signed = sign_image(trusted_signer, "trainedAlgorithmicMedia")
+    assert check_c2pa(signed, JPEG).status == "verified_ai_assertion"
+    assert check_c2pa(tamper(signed), JPEG) == C2PAFinding(status="invalid_credential")
+
+
+def test_tampered_image_from_untrusted_signer_is_unavailable(trusted_signer):
+    """An untrusted signer is checked before tampering, so this is "unavailable", not invalid."""
+    other_signer, _ = make_test_signer()
+    tampered = tamper(sign_image(other_signer, "trainedAlgorithmicMedia"))
+    assert check_c2pa(tampered, JPEG) == C2PAFinding(status="unavailable")
+
+
 def test_image_without_credentials_is_missing(trusted_signer):
     """A plain image has no credentials."""
     assert check_c2pa(plain_jpeg(), JPEG) == C2PAFinding(status="missing_credential")
@@ -204,3 +234,14 @@ def test_photo_credentials_are_explained(trusted_signer, make_client):
         "Verified Content Credentials say this image is a photo taken with a camera."
         in (result["explanation"])
     )
+
+
+def test_tampered_ai_credentials_do_not_make_a_warning(trusted_signer, make_client):
+    """A tampered credential saying AI is reported as failed, and only the model decides."""
+    image = tamper(sign_image(trusted_signer, "trainedAlgorithmicMedia", image=plain_jpeg()))
+    with make_client(image_classifier=FakeImageClassifier(estimate=0.3)) as client:
+        result = client.post("/analyze", json=request_body(image_item(image))).json()["results"][0]
+    assert result["c2pa"] == {"status": "invalid_credential", "source_type": None}
+    assert result["overall_state"] == "inconclusive"
+    assert result["warning_evidence"] == []
+    assert "The image contains C2PA credentials that failed validation." in result["explanation"]

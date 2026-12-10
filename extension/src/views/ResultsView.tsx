@@ -17,6 +17,7 @@ import {
 } from "../resultStatus";
 import RealEyeMark from "./RealEyeMark";
 
+// What each warning signal is called under a card's estimate bar.
 const EVIDENCE_LABELS: Record<string, string> = {
   classifier: "Model estimate",
   c2pa: "Content credentials",
@@ -28,6 +29,10 @@ const PREVIEW_CHARS = 120;
 // The estimate bar is never drawn narrower than this, so low estimates stay visible.
 const MIN_METER_PERCENT = 8;
 const MAX_PERCENT = 100;
+// An estimate (0 to 1) in hundredths of a percent, so it can be rounded down to two decimals.
+const HUNDREDTHS_OF_A_PERCENT = 10_000;
+// Size of the RealEye mark on a notice, in pixels.
+const NOTICE_ICON_SIZE = 24;
 
 type OrderedEntry = ReturnType<typeof sortRealEyeItems<ItemResult>>[number];
 type ResultPage = ReturnType<typeof paginateRealEyeItems<OrderedEntry>>;
@@ -67,36 +72,14 @@ export default function ResultsView({
   return (
     <div className="results-wrap">
       <SummaryCard status={status} headingRef={headingRef} />
-
-      {status.textError && <ResultsNotice title="Text scan incomplete" message={status.textError} />}
-      {!!status.uncheckedCount && (
-        <ResultsNotice
-          title="Scan limit reached"
-          message={`RealEye checks up to ${MAX_ITEMS_PER_SCAN} items per scan, so ${status.uncheckedCount} more ${
-            status.uncheckedCount === 1 ? "paragraph was" : "paragraphs were"
-          } not checked. Select a smaller part of the page to check the rest.`}
-        />
-      )}
-      {status.imageLimitReached && (
-        <ResultsNotice
-          title="Image limit reached"
-          message={`RealEye checks up to ${MAX_IMAGES_PER_SCAN} images per scan, so only the first ${MAX_IMAGES_PER_SCAN} images were checked. Select a smaller part of the page to check the rest.`}
-        />
-      )}
-      {imageModelUnavailable(status.results) && (
-        <ResultsNotice title="Image scan incomplete" message={IMAGE_MODEL_UNAVAILABLE_MESSAGE} />
-      )}
+      <ScanNotices status={status} />
       {orderedResults.length === 0 && <p className="microcopy">No results to show.</p>}
       <ul className="result-list">
         {paginatedResults.items.map((entry) => {
           if (entry.kind === "skipped") {
             const item = entry.item;
             return item.type === "image" ? (
-              <ResultCard
-                key={item.item_id}
-                image={status.images.get(item.item_id)}
-                explanation={item.explanation}
-              />
+              <ResultCard key={item.item_id} image={status.images.get(item.item_id)} explanation={item.explanation} />
             ) : (
               <SkippedResultCard key={item.item_id} item={item} texts={status.texts} />
             );
@@ -122,9 +105,7 @@ export default function ResultsView({
         />
       )}
 
-      <div className="disclaimer">
-        Results are estimates and can be wrong.
-      </div>
+      <div className="disclaimer">Results are estimates and can be wrong.</div>
       <button type="button" className="secondary-button pill-button" onClick={onClose}>
         Close
       </button>
@@ -201,6 +182,38 @@ function previewText(texts: Map<string, string>, itemId: string): string {
 }
 
 /**
+ * Render the red notices for parts of the scan that didn't finish or were left out: text that
+ * failed, the item and image limits, and a missing image model.
+ *
+ * @param props.status The finished scan.
+ * @returns The notices that apply, in that order (none if the scan was complete).
+ */
+function ScanNotices({ status }: { status: DoneStatus }) {
+  return (
+    <>
+      {status.textError && <ResultsNotice title="Text scan incomplete" message={status.textError} />}
+      {!!status.uncheckedCount && (
+        <ResultsNotice
+          title="Scan limit reached"
+          message={`RealEye checks up to ${MAX_ITEMS_PER_SCAN} items per scan, so ${status.uncheckedCount} more ${
+            status.uncheckedCount === 1 ? "paragraph was" : "paragraphs were"
+          } not checked. Select a smaller part of the page to check the rest.`}
+        />
+      )}
+      {status.imageLimitReached && (
+        <ResultsNotice
+          title="Image limit reached"
+          message={`RealEye checks up to ${MAX_IMAGES_PER_SCAN} images per scan, so only the first ${MAX_IMAGES_PER_SCAN} images were checked. Select a smaller part of the page to check the rest.`}
+        />
+      )}
+      {imageModelUnavailable(status.results) && (
+        <ResultsNotice title="Image scan incomplete" message={IMAGE_MODEL_UNAVAILABLE_MESSAGE} />
+      )}
+    </>
+  );
+}
+
+/**
  * Render a red notice above the results for a problem with part of the scan.
  *
  * @param props.title The notice's title, e.g. "Text scan incomplete".
@@ -211,7 +224,7 @@ function ResultsNotice({ title, message }: { title: string; message: string }) {
   return (
     <div className="error-card results-notice" role="status">
       <div className="error-title">
-        <RealEyeMark size={24} />
+        <RealEyeMark size={NOTICE_ICON_SIZE} />
         <span>{title}</span>
       </div>
       <p>{message}</p>
@@ -241,6 +254,14 @@ function SkippedResultCard({ item, texts }: { item: SkippedDisplayItem; texts: M
   );
 }
 
+/**
+ * Render an image's preview, or "No preview" when there is none or it fails to load.
+ *
+ * Side effect: makes an object URL for the preview while it is shown, and revokes it after.
+ *
+ * @param props.image The image's preview and description.
+ * @returns The preview.
+ */
 function ImageThumbnail({ image }: { image?: ImagePreview }) {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
@@ -258,6 +279,12 @@ function ImageThumbnail({ image }: { image?: ImagePreview }) {
   );
 }
 
+/**
+ * Render a card's status badge, such as "Possible AI", in that status's colors.
+ *
+ * @param props.state The card's status.
+ * @returns The badge.
+ */
 function StatusBadge({ state }: { state: ResultStatus }) {
   const { icon, label, color, background } = RESULT_STATUS[state];
   return (
@@ -268,17 +295,28 @@ function StatusBadge({ state }: { state: ResultStatus }) {
 }
 
 interface ResultCardProps {
+  // The server's result; missing for an image that was skipped before upload.
   result?: ItemResult;
   text?: string;
   image?: ImagePreview;
   explanation?: string;
 }
 
+/**
+ * Render one item's card: its status, the text or image it is about, the model's estimate bar,
+ * what triggered a warning, and an explanation when the item couldn't be assessed.
+ *
+ * @param props.result The server's result, if any.
+ * @param props.text The item's text, for a text item.
+ * @param props.image The item's preview, for an image.
+ * @param props.explanation Why an image was skipped, when there is no result.
+ * @returns The list item.
+ */
 function ResultCard({ result, text, image, explanation }: ResultCardProps) {
   const state = result ? getResultStatus(result) : "unable_to_analyze";
   const score = result?.classifier.estimate;
   // Round down so a yellow result just below 88% is never displayed as 88%.
-  const estimate = score != null ? Math.floor(score * 10_000) / MAX_PERCENT : null;
+  const estimate = score != null ? Math.floor(score * HUNDREDTHS_OF_A_PERCENT) / MAX_PERCENT : null;
   const imageResult = result?.type === "image" || image != null;
   // SynthID has no label: no detector is available to outside apps, so it is never shown.
   const warningEvidence = result?.warning_evidence
@@ -291,8 +329,7 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
   // Text that isn't English gets a short tag, like the Skipped cards' "Too short to analyze". The
   // reason comes from the server, or from the popup when the server rejected a whole batch.
   const notEnglish =
-    !imageResult &&
-    (result?.classifier.reason === "language" || result?.explanation === UNANALYZED_TEXT_EXPLANATION);
+    !imageResult && (result?.classifier.reason === "language" || result?.explanation === UNANALYZED_TEXT_EXPLANATION);
 
   return (
     <li className="result-card">
@@ -300,26 +337,16 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
         <StatusBadge state={state} />
         {estimate != null && <span className="confidence">Model estimate {estimate}%</span>}
       </div>
-      {imageResult && (
-        <div className="image-result-preview">
-          <ImageThumbnail image={image} />
-          <div>
-            <strong className="image-result-name">{image?.alt || "Webpage image"}</strong>
-            {estimate == null && (
-              <p className="microcopy">
-                {result?.classifier.reason === "size" ? "Image too small for the model." : "Model score unavailable."}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+      {imageResult && <ImageDetails image={image} result={result} hasEstimate={estimate != null} />}
       {text && <p className="snippet">“{shorten(text, PREVIEW_CHARS)}”</p>}
       {estimate != null && (
         <div className="meter" aria-hidden="true">
-          <span style={{
-            width: `${Math.min(MAX_PERCENT, Math.max(MIN_METER_PERCENT, estimate))}%`,
-            background: RESULT_STATUS[state].meterColor,
-          }} />
+          <span
+            style={{
+              width: `${Math.min(MAX_PERCENT, Math.max(MIN_METER_PERCENT, estimate))}%`,
+              background: RESULT_STATUS[state].meterColor,
+            }}
+          />
         </div>
       )}
       {evidence && <p className="result-explanation result-evidence">{evidence}</p>}
@@ -333,6 +360,38 @@ function ResultCard({ result, text, image, explanation }: ResultCardProps) {
         )
       )}
     </li>
+  );
+}
+
+/**
+ * Render an image card's preview and description, and why it has no estimate if it has none.
+ *
+ * @param props.image The image's preview and description.
+ * @param props.result The server's result, if any.
+ * @param props.hasEstimate Whether the card shows a model estimate.
+ * @returns The image details.
+ */
+function ImageDetails({
+  image,
+  result,
+  hasEstimate,
+}: {
+  image?: ImagePreview;
+  result?: ItemResult;
+  hasEstimate: boolean;
+}) {
+  return (
+    <div className="image-result-preview">
+      <ImageThumbnail image={image} />
+      <div>
+        <strong className="image-result-name">{image?.alt || "Webpage image"}</strong>
+        {!hasEstimate && (
+          <p className="microcopy">
+            {result?.classifier.reason === "size" ? "Image too small for the model." : "Model score unavailable."}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 

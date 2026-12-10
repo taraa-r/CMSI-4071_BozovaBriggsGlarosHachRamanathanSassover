@@ -37,6 +37,13 @@ STANDARD_LUMA = [
 ]
 # fmt: on
 
+# libjpeg scales the standard table by a percentage: 5000 / quality below quality 50, and
+# 200 - 2 * quality from 50 up (scale 100 at quality 50). estimate_jpeg_quality inverts this.
+QUALITY_SCALE_HIGH_BASE = 200
+QUALITY_SCALE_LOW_NUMERATOR = 5000
+QUALITY_SCALE_AT_50 = 100
+MIN_QUALITY, MAX_QUALITY = 1.0, 100.0
+
 
 def split_files(fs: HfFileSystem, split: str) -> list[str]:
     """List one OpenFake split's parquet files at the pinned revision.
@@ -177,9 +184,13 @@ def jpeg_quality(image: Image.Image) -> float | None:
     # Not a JPEG, or no luminance table to compare.
     if not tables or 0 not in tables:
         return None
-    scale = sum(tables[0]) * 100 / sum(STANDARD_LUMA)  # order-independent
-    quality = (200 - scale) / 2 if scale <= 100 else 5000 / scale
-    return round(max(1.0, min(100.0, quality)))
+    # The image's table as a percentage of the standard one (order-independent).
+    scale = sum(tables[0]) * QUALITY_SCALE_AT_50 / sum(STANDARD_LUMA)
+    if scale <= QUALITY_SCALE_AT_50:
+        quality = (QUALITY_SCALE_HIGH_BASE - scale) / 2
+    else:
+        quality = QUALITY_SCALE_LOW_NUMERATOR / scale
+    return round(max(MIN_QUALITY, min(MAX_QUALITY, quality)))
 
 
 def describe_image(data: bytes) -> dict:
