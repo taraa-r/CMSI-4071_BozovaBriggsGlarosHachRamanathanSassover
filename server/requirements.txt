@@ -5,4 +5,4 @@ transformers==4.49.0
 huggingface_hub==0.36.2
 lingua-language-detector==2.1.1
 Pillow>=11.0.0,<12.0.0
-c2pa-python==0.38.2
+c2pa-python==0.38.0
