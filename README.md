@@ -83,5 +83,3 @@ To stop the server, press **Ctrl + C** in its terminal.
 ---
 
 For how to use every feature, troubleshooting and uninstalling, see the **[RealEye User's Manual](course-docs/Users_Manual2.pdf)**.
-
-*Parts of this setup and code were written with help from Claude (Anthropic's AI assistant), per the course requirement to acknowledge AI assistance.*
