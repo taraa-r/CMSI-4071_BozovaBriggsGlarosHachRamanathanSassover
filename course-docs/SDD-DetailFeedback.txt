@@ -1,0 +1,149 @@
+
+Documentation Feedback ~ Deliverable #5
+Software Design Document ~ Detailed Design
+CMSI 4071 Fall 2026
+==========================================
+
+DETAILED CSC AND CSU DESCRIPTIONS:
+   Strengths
+      Clearly identifies all four CSCs and their constituent CSUs.
+      Provides an excellent mapping from CSUs to classes and modules.
+      Identifies source-file ownership for each software unit.
+      Maintains strong consistency with the architectural design.
+      Distinguishes classes, dataclasses, Pydantic models, modules,
+         scripts, and React components.
+      Clearly separates runtime components from offline evaluation.
+      Includes all major responsibilities from the architecture.
+   Suggestions
+      The statement that every CSU contains at least one class is
+         inconsistent with the later descriptions of module-only CSUs.
+      Clarify whether the CSU decomposition represents logical
+         responsibilities or actual source-code modules.
+      Add a brief explanation of dependencies between CSUs.
+      Distinguish implemented, planned, and partially implemented
+         components more consistently.
+      Update the architectural open-decision table to reflect the
+         image-classifier selection documented in this section.
+
+DETAILED CLASS DESCRIPTIONS:
+   Strengths
+      Exceptionally comprehensive class and module inventory.
+      Includes purpose, type, ownership, fields, and methods.
+      Method signatures are generally precise.
+      Strong separation between data holders and behavioral units.
+      Good documentation of model inference and evaluation classes.
+      Includes meaningful configuration and resource constraints.
+      Class descriptions generally align with the detailed diagrams.
+   Suggestions
+      Add explicit preconditions and postconditions for important methods.
+      Define exception behavior more consistently.
+      Include invariants for stateful classes.
+      Clarify thread-safety and asynchronous execution requirements.
+      Some methods need more detailed algorithm specifications.
+      Consider grouping related classes by CSU rather than size.
+
+DETAILED INTERFACE DESCRIPTIONS:
+   Strengths
+      Exceptionally thorough.
+      Includes a complete interface summary table.
+      Identifies connected CSUs.
+      Defines communication mechanisms.
+      Specifies exchanged data.
+      Includes operations and failure behavior.
+   Suggestions
+      Add formal preconditions and postconditions.
+      Define interface versioning.
+      Clarify concurrency and cancellation semantics.
+      Include representative message examples.
+
+DETAILED DATA STRUCTURE DESCRIPTIONS:
+   Strengths
+      Exceptionally comprehensive.
+      Includes message packets, queues, tables, and files.
+      Defines fields and operations.
+      Clearly identifies CSU ownership.
+      Strong alignment with interface descriptions.
+   Suggestions
+      Include a consolidated data dictionary.
+      Add schema-version identifiers.
+      Define validation constraints consistently.
+      Include representative serialized examples.
+
+DETAILED DESIGN DIAGRAMS:
+   Strengths
+      Outstanding diagram coverage.
+      Includes structural and behavioral views.
+      Strong consistency with detailed descriptions.
+      Includes failure and lifecycle behavior.
+   Suggestions
+      Improve cross-references.
+      Add explicit concurrency diagrams.
+      Include additional failure-path sequences.
+
+DATABASE DESIGN AND DESCRIPTION:
+   Strengths
+      Excellent database scope definition.
+      Appropriate use of SQLite.
+      Strong privacy-oriented architecture.
+      Clear separation from scan processing.
+      Good justification for temporary persistence.
+   Suggestions
+      Include database capacity estimates.
+      Discuss storage failure and recovery.
+      Clarify operational cleanup guarantees.
+
+
+----------------------------------------------
+OVERALL ASSESSMENT:
+   Category                          Points
+   CSC/CSU Descriptions:                2 of  2
+   Class Descriptions:                  3 of  3
+   Interface Descriptions:              3 of  3
+   Data structure Descriptions:         1 of  1
+   Design diagrams:                     4 of  4
+   Database design/descriptions:        2 of  2
+                                     ===========
+   Subtotal                            15 of 15
+   ------------------------------------------------------
+   Total Percentage:  15/15 = 100% which is an A-plus
+
+OVERALL ASSESSMENT
+
+Overall Rating: Exceptional Detailed SDD
+
+The detailed SDD is exceptionally comprehensive and demonstrates a mature
+understanding of detailed software design.  It provides extensive class
+and module descriptions, explicit interface contracts, detailed data
+structures, and a substantial set of UML diagrams.  The database design
+is also well developed.
+
+The strongest aspects of the document are the systematic CSC-to-CSU
+decomposition, precise method signatures, clearly defined message
+structures, separation of model inference from warning interpretation,
+reproducible model-training pipeline, and privacy-conscious database
+architecture.
+
+The principal document weaknesses involve several inconsistencies in the
+detailed specifications, incomplete treatment of concurrency and
+cancellation, some unresolved security concerns, and insufficiently
+explicit behavioral contracts for certain components.
+
+The document is considerably more complete than a typical senior capstone
+detailed SDD.  Most suggested improvements involve refining existing
+specifications rather than adding major missing design sections.
+
+The document demonstrates outstanding detailed-design practice,
+particularly in its class specifications, interface contracts, data
+structures, UML diagrams, and database architecture.
+
+Highest-Priority Improvements
+   Strengthen validation of client-submitted report findings.
+   Complete the held-out image-model evaluation.
+   Clarify database locking and failure recovery.
+   Ensure state diagrams and TypeScript state definitions match.
+
+Overall, this is A-level detailed-design work.  The remaining concerns are
+relatively focused and do not undermine the fundamental quality of the
+design.
+
+
